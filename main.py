@@ -504,6 +504,235 @@ def extract_game_data_from_row(game_row, driver, date_text=None):
     """
     try:
         from selenium.webdriver.common.by import By
+        import time
+        
+        def extract_moneyline_with_javascript(team_row, team_name):
+            """
+            Use JavaScript to extract moneyline data from hidden elements.
+            """
+            try:
+                # JavaScript to find moneyline data in various hidden states
+                js_script = """
+                function findMoneylineData(element) {
+                    // First, try to find the moneyline cell specifically
+                    var moneylineCell = element.querySelector('.moneyline-cell[hidden]');
+                    if (moneylineCell) {
+                        // Look for the span inside the button-mobile div
+                        var span = moneylineCell.querySelector('.button-mobile span');
+                        if (span) {
+                            var text = span.textContent.trim();
+                            if (text && (text.startsWith('+') || text.startsWith('-')) && text.length <= 6) {
+                                if (text.substring(1).match(/^\\d+$/)) {
+                                    return text;
+                                }
+                            }
+                        }
+                    }
+                    
+                    // If not found, try alternative selectors but ONLY for moneyline cells
+                    var moneylineSelectors = [
+                        '.moneyline-cell[hidden] .button-mobile span',
+                        '.moneyline-cell[hidden] span',
+                        '.moneyline-cell .button-mobile span',
+                        '.moneyline-cell span'
+                    ];
+                    
+                    for (var i = 0; i < moneylineSelectors.length; i++) {
+                        var elements = element.querySelectorAll(moneylineSelectors[i]);
+                        for (var j = 0; j < elements.length; j++) {
+                            var text = elements[j].textContent.trim();
+                            if (text && (text.startsWith('+') || text.startsWith('-')) && text.length <= 6) {
+                                if (text.substring(1).match(/^\\d+$/)) {
+                                    return text;
+                                }
+                            }
+                        }
+                    }
+                    
+                    // Don't look in other elements to avoid picking up spread values
+                    return null;
+                }
+                return findMoneylineData(arguments[0]);
+                """
+                
+                result = driver.execute_script(js_script, team_row)
+                if result:
+                    print(f"[betevo88] Found {team_name} moneyline (JavaScript): {result}")
+                    return result
+                return "N/A"
+            except Exception as e:
+                print(f"[betevo88] JavaScript moneyline extraction failed for {team_name}: {e}")
+                return "N/A"
+        
+        def extract_moneyline_from_data_attributes(team_row, team_name):
+            """
+            Extract moneyline data from data attributes and other hidden properties.
+            """
+            try:
+                # Look for data attributes that might contain moneyline data
+                data_selectors = [
+                    "[data-moneyline]",
+                    "[data-odds]",
+                    "[data-value]",
+                    "[data-ml]",
+                    "[data-moneylines]"
+                ]
+                
+                for selector in data_selectors:
+                    try:
+                        elements = team_row.find_elements(By.CSS_SELECTOR, selector)
+                        for elem in elements:
+                            # Check various data attributes
+                            for attr in ['data-moneyline', 'data-odds', 'data-value', 'data-ml', 'data-moneylines']:
+                                value = elem.get_attribute(attr)
+                                if value and (value.startswith('+') or value.startswith('-')) and len(value) <= 6:
+                                    if value[1:].isdigit() or (value.startswith('-') and value[1:].isdigit()):
+                                        print(f"[betevo88] Found {team_name} moneyline (data attribute): {value} from {attr}")
+                                        return value
+                    except:
+                        continue
+                
+                # Look for any element with moneyline-related class names
+                moneyline_classes = ['moneyline', 'ml', 'odds', 'line']
+                for class_name in moneyline_classes:
+                    try:
+                        elements = team_row.find_elements(By.CSS_SELECTOR, f"[class*='{class_name}']")
+                        for elem in elements:
+                            text = elem.text.strip()
+                            if text and (text.startswith('+') or text.startswith('-')) and len(text) <= 6:
+                                if text[1:].isdigit() or (text.startswith('-') and text[1:].isdigit()):
+                                    print(f"[betevo88] Found {team_name} moneyline (class search): {text} from class {class_name}")
+                                    return text
+                    except:
+                        continue
+                
+                return "N/A"
+            except Exception as e:
+                print(f"[betevo88] Data attribute moneyline extraction failed for {team_name}: {e}")
+                return "N/A"
+        
+        def extract_moneyline_from_page_data(driver, team_name):
+            """
+            Extract moneyline data from page's JavaScript variables, localStorage, or other data sources.
+            """
+            try:
+                # Try to get moneyline data from localStorage
+                js_script = """
+                var moneylineData = {};
+                
+                // Check localStorage for moneyline data
+                for (var i = 0; i < localStorage.length; i++) {
+                    var key = localStorage.key(i);
+                    var value = localStorage.getItem(key);
+                    if (key && key.toLowerCase().includes('moneyline') || key.toLowerCase().includes('ml') || key.toLowerCase().includes('odds')) {
+                        moneylineData[key] = value;
+                    }
+                }
+                
+                // Check sessionStorage for moneyline data
+                for (var i = 0; i < sessionStorage.length; i++) {
+                    var key = sessionStorage.key(i);
+                    var value = sessionStorage.getItem(key);
+                    if (key && key.toLowerCase().includes('moneyline') || key.toLowerCase().includes('ml') || key.toLowerCase().includes('odds')) {
+                        moneylineData[key] = value;
+                    }
+                }
+                
+                // Look for any global variables that might contain moneyline data
+                if (typeof window.oddsData !== 'undefined') {
+                    moneylineData['window.oddsData'] = JSON.stringify(window.oddsData);
+                }
+                if (typeof window.moneylineData !== 'undefined') {
+                    moneylineData['window.moneylineData'] = JSON.stringify(window.moneylineData);
+                }
+                if (typeof window.gameData !== 'undefined') {
+                    moneylineData['window.gameData'] = JSON.stringify(window.gameData);
+                }
+                
+                return moneylineData;
+                """
+                
+                result = driver.execute_script(js_script)
+                if result and len(result) > 0:
+                    print(f"[betevo88] Found potential moneyline data in page storage: {result}")
+                    # Parse the data to look for moneyline values
+                    for key, value in result.items():
+                        if value and isinstance(value, str):
+                            # Look for moneyline patterns in the value
+                            import re
+                            moneyline_pattern = r'[+-]\d+'
+                            matches = re.findall(moneyline_pattern, value)
+                            if matches:
+                                for match in matches:
+                                    if len(match) <= 6:  # Reasonable moneyline length
+                                        print(f"[betevo88] Found potential moneyline in {key}: {match}")
+                                        return match
+                
+                return "N/A"
+            except Exception as e:
+                print(f"[betevo88] Page data moneyline extraction failed: {e}")
+                return "N/A"
+        
+        def trigger_moneyline_reveal(driver, team_row):
+            """
+            Try to trigger JavaScript events that might reveal hidden moneyline data.
+            """
+            try:
+                # Try clicking on the moneyline cell to reveal hidden data
+                try:
+                    moneyline_cell = team_row.find_element(By.CSS_SELECTOR, ".moneyline-cell")
+                    driver.execute_script("arguments[0].click();", moneyline_cell)
+                    time.sleep(1)  # Wait for any reveal animations
+                    print("[betevo88] Clicked moneyline cell to trigger reveal")
+                except:
+                    pass
+                
+                # Try hovering over the moneyline cell
+                try:
+                    moneyline_cell = team_row.find_element(By.CSS_SELECTOR, ".moneyline-cell")
+                    from selenium.webdriver.common.action_chains import ActionChains
+                    actions = ActionChains(driver)
+                    actions.move_to_element(moneyline_cell).perform()
+                    time.sleep(1)  # Wait for any hover effects
+                    print("[betevo88] Hovered over moneyline cell")
+                except:
+                    pass
+                
+                # Try triggering focus events
+                try:
+                    moneyline_cell = team_row.find_element(By.CSS_SELECTOR, ".moneyline-cell")
+                    driver.execute_script("arguments[0].focus();", moneyline_cell)
+                    time.sleep(1)
+                    print("[betevo88] Focused on moneyline cell")
+                except:
+                    pass
+                
+                # Try triggering mouseenter and mouseover events
+                try:
+                    moneyline_cell = team_row.find_element(By.CSS_SELECTOR, ".moneyline-cell")
+                    driver.execute_script("""
+                        var element = arguments[0];
+                        var event = new MouseEvent('mouseenter', {
+                            'view': window,
+                            'bubbles': true,
+                            'cancelable': true
+                        });
+                        element.dispatchEvent(event);
+                        
+                        var event2 = new MouseEvent('mouseover', {
+                            'view': window,
+                            'bubbles': true,
+                            'cancelable': true
+                        });
+                        element.dispatchEvent(event2);
+                    """, moneyline_cell)
+                    time.sleep(1)
+                    print("[betevo88] Triggered mouse events on moneyline cell")
+                except:
+                    pass
+                
+            except Exception as e:
+                print(f"[betevo88] Error triggering moneyline reveal: {e}")
         
         # The game_row is now a game-time element, we need to find its associated team rows
         game_time_element = game_row
@@ -611,12 +840,20 @@ def extract_game_data_from_row(game_row, driver, date_text=None):
         except:
             pass
         
-        # Try to find hidden moneyline elements first (they contain the actual data)
+        # Try to find moneyline data directly from the hidden elements
+        team1_moneyline = "N/A"
         try:
+            # First try the exact selector that should work based on the HTML structure
             moneyline_element = team1_row.find_element(By.CSS_SELECTOR, ".moneyline-cell[hidden] .button-mobile span")
             team1_moneyline = moneyline_element.text.strip()
-            print(f"[betevo88] Found team1 moneyline (hidden): {team1_moneyline}")
+            if team1_moneyline:
+                print(f"[betevo88] Found team1 moneyline (hidden): {team1_moneyline}")
+            else:
+                # If empty, try JavaScript extraction
+                team1_moneyline = extract_moneyline_with_javascript(team1_row, team1_name)
         except:
+            # If selector fails, try JavaScript extraction
+            team1_moneyline = extract_moneyline_with_javascript(team1_row, team1_name)
             # Try alternative selector for moneyline
             try:
                 moneyline_element = team1_row.find_element(By.CSS_SELECTOR, ".moneyline-cell span")
@@ -629,8 +866,86 @@ def extract_game_data_from_row(game_row, driver, date_text=None):
                     team1_moneyline = moneyline_element.text.strip()
                     print(f"[betevo88] Found team1 moneyline (visible): {team1_moneyline}")
                 except:
-                    print(f"[betevo88] Could not find team1 moneyline for {team1_name}")
-                    pass
+                    # Try more comprehensive selectors for hidden elements
+                    try:
+                        # Look for any element with moneyline data that might be hidden
+                        moneyline_selectors = [
+                            ".moneyline-cell[style*='display: none'] span",
+                            ".moneyline-cell[style*='visibility: hidden'] span",
+                            ".moneyline-cell .hidden span",
+                            ".moneyline-cell .d-none span",
+                            ".moneyline-cell[aria-hidden='true'] span",
+                            ".moneyline-cell input[type='hidden']",
+                            ".moneyline-cell[data-hidden='true'] span",
+                            ".moneyline-cell .sr-only span",
+                            ".moneyline-cell[hidden] span",
+                            ".moneyline-cell[hidden] input",
+                            ".moneyline-cell[hidden] div",
+                            ".moneyline-cell .button-mobile[hidden]",
+                            ".moneyline-cell .button-mobile[style*='display: none']",
+                            ".moneyline-cell .button-mobile[style*='visibility: hidden']"
+                        ]
+                        
+                        for selector in moneyline_selectors:
+                            try:
+                                moneyline_elements = team1_row.find_elements(By.CSS_SELECTOR, selector)
+                                for elem in moneyline_elements:
+                                    text = elem.text.strip()
+                                    if text and (text.startswith('+') or text.startswith('-') or text.isdigit()):
+                                        team1_moneyline = text
+                                        print(f"[betevo88] Found team1 moneyline (comprehensive): {team1_moneyline} with selector: {selector}")
+                                        break
+                                if team1_moneyline != "N/A":
+                                    break
+                            except:
+                                continue
+                        
+                        # If still not found, try looking for any element with moneyline-like data
+                        if team1_moneyline == "N/A":
+                            all_spans = team1_row.find_elements(By.TAG_NAME, "span")
+                            for span in all_spans:
+                                text = span.text.strip()
+                                if text and (text.startswith('+') or text.startswith('-')) and len(text) <= 6:
+                                    # Check if this looks like a moneyline value
+                                    if text[1:].isdigit() or (text.startswith('-') and text[1:].isdigit()):
+                                        team1_moneyline = text
+                                        print(f"[betevo88] Found team1 moneyline (span search): {team1_moneyline}")
+                                        break
+                        
+                        # Try looking for input elements with moneyline data
+                        if team1_moneyline == "N/A":
+                            all_inputs = team1_row.find_elements(By.TAG_NAME, "input")
+                            for input_elem in all_inputs:
+                                value = input_elem.get_attribute("value")
+                                if value and (value.startswith('+') or value.startswith('-')) and len(value) <= 6:
+                                    if value[1:].isdigit() or (value.startswith('-') and value[1:].isdigit()):
+                                        team1_moneyline = value
+                                        print(f"[betevo88] Found team1 moneyline (input search): {team1_moneyline}")
+                                        break
+                        
+                    except Exception as e:
+                        print(f"[betevo88] Error in comprehensive moneyline search: {e}")
+                    
+                    if team1_moneyline == "N/A":
+                        # Try data attribute extraction
+                        team1_moneyline = extract_moneyline_from_data_attributes(team1_row, team1_name)
+                        
+                        if team1_moneyline == "N/A":
+                            # Try JavaScript extraction as final fallback
+                            team1_moneyline = extract_moneyline_with_javascript(team1_row, team1_name)
+                            
+                            if team1_moneyline == "N/A":
+                                # Try page data extraction as final fallback
+                                team1_moneyline = extract_moneyline_from_page_data(driver, team1_name)
+                                
+                                if team1_moneyline == "N/A":
+                                    print(f"[betevo88] Could not find team1 moneyline for {team1_name}")
+                                    # Debug: Print the HTML structure of the moneyline cell
+                                    try:
+                                        moneyline_cell = team1_row.find_element(By.CSS_SELECTOR, ".moneyline-cell")
+                                        print(f"[betevo88] Moneyline cell HTML: {moneyline_cell.get_attribute('outerHTML')}")
+                                    except:
+                                        print(f"[betevo88] Could not find moneyline cell for {team1_name}")
         
         try:
             total_element = team1_row.find_element(By.CSS_SELECTOR, ".total-cell .button-mobile")
@@ -662,12 +977,20 @@ def extract_game_data_from_row(game_row, driver, date_text=None):
         except:
             pass
         
-        # Try to find hidden moneyline elements first (they contain the actual data)
+        # Try to find moneyline data directly from the hidden elements
+        team2_moneyline = "N/A"
         try:
+            # First try the exact selector that should work based on the HTML structure
             moneyline_element = team2_row.find_element(By.CSS_SELECTOR, ".moneyline-cell[hidden] .button-mobile span")
             team2_moneyline = moneyline_element.text.strip()
-            print(f"[betevo88] Found team2 moneyline (hidden): {team2_moneyline}")
+            if team2_moneyline:
+                print(f"[betevo88] Found team2 moneyline (hidden): {team2_moneyline}")
+            else:
+                # If empty, try JavaScript extraction
+                team2_moneyline = extract_moneyline_with_javascript(team2_row, team2_name)
         except:
+            # If selector fails, try JavaScript extraction
+            team2_moneyline = extract_moneyline_with_javascript(team2_row, team2_name)
             # Try alternative selector for moneyline
             try:
                 moneyline_element = team2_row.find_element(By.CSS_SELECTOR, ".moneyline-cell span")
@@ -680,8 +1003,86 @@ def extract_game_data_from_row(game_row, driver, date_text=None):
                     team2_moneyline = moneyline_element.text.strip()
                     print(f"[betevo88] Found team2 moneyline (visible): {team2_moneyline}")
                 except:
-                    print(f"[betevo88] Could not find team2 moneyline for {team2_name}")
-                    pass
+                    # Try more comprehensive selectors for hidden elements
+                    try:
+                        # Look for any element with moneyline data that might be hidden
+                        moneyline_selectors = [
+                            ".moneyline-cell[style*='display: none'] span",
+                            ".moneyline-cell[style*='visibility: hidden'] span",
+                            ".moneyline-cell .hidden span",
+                            ".moneyline-cell .d-none span",
+                            ".moneyline-cell[aria-hidden='true'] span",
+                            ".moneyline-cell input[type='hidden']",
+                            ".moneyline-cell[data-hidden='true'] span",
+                            ".moneyline-cell .sr-only span",
+                            ".moneyline-cell[hidden] span",
+                            ".moneyline-cell[hidden] input",
+                            ".moneyline-cell[hidden] div",
+                            ".moneyline-cell .button-mobile[hidden]",
+                            ".moneyline-cell .button-mobile[style*='display: none']",
+                            ".moneyline-cell .button-mobile[style*='visibility: hidden']"
+                        ]
+                        
+                        for selector in moneyline_selectors:
+                            try:
+                                moneyline_elements = team2_row.find_elements(By.CSS_SELECTOR, selector)
+                                for elem in moneyline_elements:
+                                    text = elem.text.strip()
+                                    if text and (text.startswith('+') or text.startswith('-') or text.isdigit()):
+                                        team2_moneyline = text
+                                        print(f"[betevo88] Found team2 moneyline (comprehensive): {team2_moneyline} with selector: {selector}")
+                                        break
+                                if team2_moneyline != "N/A":
+                                    break
+                            except:
+                                continue
+                        
+                        # If still not found, try looking for any element with moneyline-like data
+                        if team2_moneyline == "N/A":
+                            all_spans = team2_row.find_elements(By.TAG_NAME, "span")
+                            for span in all_spans:
+                                text = span.text.strip()
+                                if text and (text.startswith('+') or text.startswith('-')) and len(text) <= 6:
+                                    # Check if this looks like a moneyline value
+                                    if text[1:].isdigit() or (text.startswith('-') and text[1:].isdigit()):
+                                        team2_moneyline = text
+                                        print(f"[betevo88] Found team2 moneyline (span search): {team2_moneyline}")
+                                        break
+                        
+                        # Try looking for input elements with moneyline data
+                        if team2_moneyline == "N/A":
+                            all_inputs = team2_row.find_elements(By.TAG_NAME, "input")
+                            for input_elem in all_inputs:
+                                value = input_elem.get_attribute("value")
+                                if value and (value.startswith('+') or value.startswith('-')) and len(value) <= 6:
+                                    if value[1:].isdigit() or (value.startswith('-') and value[1:].isdigit()):
+                                        team2_moneyline = value
+                                        print(f"[betevo88] Found team2 moneyline (input search): {team2_moneyline}")
+                                        break
+                        
+                    except Exception as e:
+                        print(f"[betevo88] Error in comprehensive moneyline search: {e}")
+                    
+                    if team2_moneyline == "N/A":
+                        # Try data attribute extraction
+                        team2_moneyline = extract_moneyline_from_data_attributes(team2_row, team2_name)
+                        
+                        if team2_moneyline == "N/A":
+                            # Try JavaScript extraction as final fallback
+                            team2_moneyline = extract_moneyline_with_javascript(team2_row, team2_name)
+                            
+                            if team2_moneyline == "N/A":
+                                # Try page data extraction as final fallback
+                                team2_moneyline = extract_moneyline_from_page_data(driver, team2_name)
+                                
+                                if team2_moneyline == "N/A":
+                                    print(f"[betevo88] Could not find team2 moneyline for {team2_name}")
+                                    # Debug: Print the HTML structure of the moneyline cell
+                                    try:
+                                        moneyline_cell = team2_row.find_element(By.CSS_SELECTOR, ".moneyline-cell")
+                                        print(f"[betevo88] Moneyline cell HTML: {moneyline_cell.get_attribute('outerHTML')}")
+                                    except:
+                                        print(f"[betevo88] Could not find moneyline cell for {team2_name}")
         
         try:
             total_element = team2_row.find_element(By.CSS_SELECTOR, ".total-cell .button-mobile")
