@@ -1,0 +1,31 @@
+# Environment variables and credentials
+.env
+
+# Session data and authentication files
+session_data.json
+cookies.pkl
+
+# Temporary files
+betevo_page_source.html
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# CSV data (optional - remove if you want to track the data)
+# nfl_odds.csv 
