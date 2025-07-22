@@ -55,6 +55,9 @@ class ScraperManager:
         chrome_options.add_argument("--start-maximized")
         chrome_options.add_argument(f"--user-agent={config.user_agent}")
         chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+        chrome_options.add_argument("--disable-web-security")
+        chrome_options.add_argument("--allow-running-insecure-content")
+        chrome_options.add_argument("--disable-features=VizDisplayCompositor")
         chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
         chrome_options.add_experimental_option('useAutomationExtension', False)
         chrome_options.add_experimental_option("prefs", {
@@ -63,14 +66,22 @@ class ScraperManager:
             "profile.managed_default_content_settings.images": 2
         })
         
-        driver = webdriver.Chrome(options=chrome_options)
-        
-        # Execute script to remove webdriver property
-        driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
-        driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
-        driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']})")
-        
-        return driver
+        try:
+            driver = webdriver.Chrome(options=chrome_options)
+            
+            # Set page load timeout
+            driver.set_page_load_timeout(30)
+            driver.implicitly_wait(10)
+            
+            # Execute script to remove webdriver property
+            driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+            driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
+            driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']})")
+            
+            return driver
+        except Exception as e:
+            self.logger.error(f"Failed to create Chrome driver: {e}")
+            raise
     
     def _get_scraper_class(self, site_name: str) -> Optional[type]:
         """Get the scraper class for a given site."""
@@ -113,11 +124,12 @@ class ScraperManager:
                 return []
             
             # Create driver and scraper
-            driver = self._create_driver()
-            scraper = scraper_class(site_config, driver)
-            session_manager = self.session_managers[site_name]
-            
+            driver = None
             try:
+                driver = self._create_driver()
+                scraper = scraper_class(site_config, driver)
+                session_manager = self.session_managers[site_name]
+                
                 # Try to load existing session
                 session_loaded = session_manager.load_session(driver)
                 
@@ -136,8 +148,15 @@ class ScraperManager:
                 
                 return odds_data
                 
+            except Exception as e:
+                self.logger.error(f"Error during scraping {site_name}: {e}")
+                return []
             finally:
-                driver.quit()
+                if driver:
+                    try:
+                        driver.quit()
+                    except Exception as e:
+                        self.logger.debug(f"Error closing driver: {e}")
                 
         except Exception as e:
             self.logger.error(f"Error scraping {site_name}: {e}")

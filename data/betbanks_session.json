@@ -1,0 +1,42 @@
+{
+  "cookies": [
+    {
+      "name": "X-Mapping-abdlodcm",
+      "value": "43939E0211D490B86FFA13CE88F58370",
+      "domain": "www.betbanks.com",
+      "path": "/"
+    },
+    {
+      "name": "__cflb",
+      "value": "02DiuFepkSz3tKw5G2KMQZFEHxTvwiVpyfNrCzw6DSdPr",
+      "domain": "www.betbanks.com",
+      "path": "/"
+    },
+    {
+      "name": "X-Mapping-gfjjhbhf",
+      "value": "4762F887B0214C9213FEED075CC4D92B",
+      "domain": "classic.betbanks.com",
+      "path": "/"
+    },
+    {
+      "name": "ASP.NET_SessionId",
+      "value": "15xw5b45gyeebj554zxj5045",
+      "domain": "classic.betbanks.com",
+      "path": "/"
+    },
+    {
+      "name": "pl",
+      "value": "",
+      "domain": "classic.betbanks.com",
+      "path": "/"
+    }
+  ],
+  "headers": {
+    "User-Agent": "python-requests/2.32.4",
+    "Accept-Encoding": "gzip, deflate",
+    "Accept": "*/*",
+    "Connection": "keep-alive"
+  },
+  "timestamp": "2025-07-22T19:44:41.805225",
+  "site_name": "betbanks"
+}

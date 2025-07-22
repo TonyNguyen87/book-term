@@ -78,6 +78,8 @@ class ScraperConfig:
                     "password_field": "input[name='password']",
                     "idbook_field": "input[name='IdBook']",
                     "login_button": "input[type='submit'], button[type='submit']",
+                    "nfl_checkbox": "input[type='checkbox'][id='11'][name='lg_1']",
+                    "continue_button": "input[type='submit'][name='ctl00$WagerContent$btn_Continue']",
                     "nfl_link": "a:contains('NFL'), a:contains('Football')",
                     "game_container": "tr, .game-row, .event-row"
                 },

@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup, Tag
 
 from core.base_scraper import BaseScraper
 from utils.logger import get_logger
+from storage.betbanks_session_manager import BetBanksSessionManager
 
 
 class BetBanksScraper(BaseScraper):
@@ -26,86 +27,41 @@ class BetBanksScraper(BaseScraper):
     def __init__(self, site_config, driver):
         super().__init__(site_config, driver)
         self.logger = get_logger(f"scraper.{site_config.name}")
+        self.session_manager = BetBanksSessionManager("data")
     
     def login(self, username: str, password: str) -> bool:
         """
-        Log in to betbanks.com using requests (like the original working implementation)
+        Log in to betbanks.com using session manager
         """
         try:
-            self.logger.info("Attempting login to betbanks.com using requests")
+            self.logger.info("Attempting login to betbanks.com using session manager")
             
-            # Create a session for requests
-            session = requests.Session()
+            # Try to load existing session first
+            session = self.session_manager.load_requests_session()
+            if session:
+                self.logger.info("Using existing session")
+                # Transfer session to Selenium driver
+                if self.session_manager.transfer_session_to_selenium(session, self.driver):
+                    return True
+                else:
+                    self.logger.warning("Failed to transfer session to Selenium, will perform fresh login")
             
-            # Set up headers
-            headers = {
-                "Content-Type": "application/x-www-form-urlencoded",
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
-                "Referer": "https://www.betbanks.com/",
-                "Origin": "https://www.betbanks.com"
-            }
-            
-            # Initial GET to get cookies and any required tokens
-            resp = session.get("https://www.betbanks.com", headers=headers, timeout=10)
-            if not resp.ok:
-                self.logger.error("Failed to access betbanks.com")
-                return False
-            
-            # Get the login page to extract any hidden fields
-            login_url = "https://classic.betbanks.com/login.aspx"
-            login_page_resp = session.get(login_url, headers=headers, timeout=10)
-            if not login_page_resp.ok:
-                self.logger.error("Failed to access login page")
-                return False
-            
-            # Parse the login page to extract hidden fields
-            soup = BeautifulSoup(login_page_resp.text, "html.parser")
-            
-            # Prepare login payload
-            payload = {
-                "account": username,
-                "password": password,
-                "IdBook": "173,187"
-            }
-            
-            # Look for common ASP.NET hidden fields
-            viewstate = soup.find("input", {"name": "__VIEWSTATE"})
-            eventvalidation = soup.find("input", {"name": "__EVENTVALIDATION"})
-            
-            if isinstance(viewstate, Tag):
-                viewstate_value = viewstate.get("value", "")
-                if viewstate_value:
-                    payload["__VIEWSTATE"] = str(viewstate_value)
-                    self.logger.debug("Found __VIEWSTATE field")
-            
-            if isinstance(eventvalidation, Tag):
-                eventvalidation_value = eventvalidation.get("value", "")
-                if eventvalidation_value:
-                    payload["__EVENTVALIDATION"] = str(eventvalidation_value)
-                    self.logger.debug("Found __EVENTVALIDATION field")
-            
-            # Attempt login
-            login_resp = session.post(login_url, data=payload, headers=headers, timeout=10, allow_redirects=True)
-            
-            # Check if login was successful
-            if login_resp.ok and "login" not in login_resp.url.lower() and "err=" not in login_resp.url:
-                self.logger.info("Login successful via requests")
+            # Perform fresh login
+            session = self.session_manager.login_with_requests(username, password)
+            if session:
+                self.logger.info("Fresh login successful")
                 
-                # Transfer cookies to Selenium driver
-                for cookie in session.cookies:
-                    try:
-                        self.driver.add_cookie({
-                            'name': cookie.name,
-                            'value': cookie.value,
-                            'domain': cookie.domain,
-                            'path': cookie.path
-                        })
-                    except Exception as e:
-                        self.logger.debug(f"Could not transfer cookie {cookie.name}: {e}")
+                # Save the session
+                self.session_manager.save_requests_session(session)
                 
-                return True
+                # Transfer session to Selenium driver
+                if self.session_manager.transfer_session_to_selenium(session, self.driver):
+                    return True
+                else:
+                    self.logger.error("Failed to transfer session to Selenium")
+                    return False
             else:
-                self.logger.error(f"Login failed - URL: {login_resp.url}")
+                self.logger.error("Fresh login failed")
                 return False
                 
         except Exception as e:
@@ -114,7 +70,7 @@ class BetBanksScraper(BaseScraper):
     
     def navigate_to_odds(self) -> bool:
         """
-        Navigate to the odds page
+        Navigate to the odds page and handle NFL selection
         """
         try:
             self.logger.info("Navigating to odds page")
@@ -123,7 +79,69 @@ class BetBanksScraper(BaseScraper):
             self.driver.get(self.config.odds_url)
             time.sleep(5)
             
-            # Look for NFL/Football section
+            # Log current URL for debugging
+            current_url = self.driver.current_url
+            self.logger.info(f"Current URL after navigation: {current_url}")
+            
+            # Take a screenshot for debugging if not headless
+            try:
+                chrome_options = self.driver.capabilities.get('goog:chromeOptions', {})
+                args = chrome_options.get('args', [])
+                if '--headless' not in args:
+                    self.driver.save_screenshot("betbanks_navigation_debug.png")
+                    self.logger.info("Saved navigation debug screenshot")
+            except Exception as e:
+                self.logger.debug(f"Could not save screenshot: {e}")
+            
+            # Check if we're on the CreateSports page where we need to select NFL
+            current_url = self.driver.current_url.lower()
+            if "createsports" in current_url:
+                self.logger.info("On CreateSports page, selecting NFL")
+                
+                # Look for the NFL checkbox
+                nfl_checkbox = self._find_element_safe("input[type='checkbox'][id='11'][name='lg_1']")
+                if not nfl_checkbox:
+                    # Try alternative selectors for NFL checkbox
+                    nfl_checkbox = self._find_element_safe("input[type='checkbox'][data-createsport='true']")
+                
+                if nfl_checkbox:
+                    # Check if checkbox is not already selected
+                    if not nfl_checkbox.is_selected():
+                        self.logger.info("Selecting NFL checkbox")
+                        nfl_checkbox.click()
+                        time.sleep(2)
+                    else:
+                        self.logger.info("NFL checkbox already selected")
+                    
+                    # Now look for the Continue button
+                    continue_button = self._find_element_safe("input[type='submit'][name='ctl00$WagerContent$btn_Continue']")
+                    if not continue_button:
+                        # Try alternative selectors for Continue button
+                        continue_button = self._find_element_safe("input[type='submit'][id='ctl00_WagerContent_btn_Continue']")
+                    
+                    if continue_button:
+                        # Wait for button to become enabled (it might be disabled initially)
+                        max_wait = 10
+                        wait_count = 0
+                        while wait_count < max_wait:
+                            if not continue_button.get_attribute("disabled"):
+                                self.logger.info("Continue button is enabled, clicking it")
+                                continue_button.click()
+                                time.sleep(5)
+                                break
+                            else:
+                                self.logger.debug(f"Continue button still disabled, waiting... ({wait_count + 1}/{max_wait})")
+                                time.sleep(1)
+                                wait_count += 1
+                        
+                        if wait_count >= max_wait:
+                            self.logger.warning("Continue button remained disabled after waiting")
+                    else:
+                        self.logger.warning("Could not find Continue button")
+                else:
+                    self.logger.warning("Could not find NFL checkbox")
+            
+            # Look for NFL/Football section if we're on a different page
             nfl_selectors = [
                 "a:contains('NFL')",
                 "a:contains('Football')", 
@@ -143,7 +161,7 @@ class BetBanksScraper(BaseScraper):
                     break
             
             if not nfl_found:
-                self.logger.warning("Could not find NFL/Football section, proceeding with current page")
+                self.logger.info("No NFL selection needed, proceeding with current page")
             
             return True
             
