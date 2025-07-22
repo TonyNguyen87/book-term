@@ -33,7 +33,7 @@ class ScraperConfig:
         self.sites = self._load_site_configs()
         self.output_dir = os.getenv("OUTPUT_DIR", "data")
         self.log_level = os.getenv("LOG_LEVEL", "INFO")
-        self.headless = os.getenv("HEADLESS", "true").lower() == "true"
+        self.headless = os.getenv("HEADLESS", "false").lower() == "true"
         self.user_agent = os.getenv("USER_AGENT", "Mozilla/5.0 (compatible; bet-scraper/1.0)")
         
     def _load_site_configs(self) -> Dict[str, SiteConfig]:
@@ -74,12 +74,12 @@ class ScraperConfig:
                 username_env="BETBANKS_USER",
                 password_env="BETBANKS_PASS",
                 selectors={
-                    "username_field": "input[name='account'], input[name='txtUserName']",
+                    "username_field": "input[name='account']",
                     "password_field": "input[name='password']",
                     "idbook_field": "input[name='IdBook']",
                     "login_button": "input[type='submit'], button[type='submit']",
                     "nfl_link": "a:contains('NFL'), a:contains('Football')",
-                    "game_container": "div[class*='game'], div[class*='match'], div[class*='event']"
+                    "game_container": "tr, .game-row, .event-row"
                 },
                 wait_time=10,
                 retry_attempts=3,

@@ -11,6 +11,7 @@ from selenium.webdriver.chrome.options import Options
 from config import config
 from core.base_scraper import BaseScraper
 from scrapers.betevo88_scraper import BetEvo88Scraper
+from scrapers.betbanks_scraper import BetBanksScraper
 from storage.session_manager import SessionManager
 from storage.data_store import DataStore
 from utils.logger import get_logger
@@ -49,15 +50,25 @@ class ScraperManager:
         
         chrome_options.add_argument("--no-sandbox")
         chrome_options.add_argument("--disable-dev-shm-usage")
+        chrome_options.add_argument("--disable-gpu")
+        chrome_options.add_argument("--window-size=1920,1080")
+        chrome_options.add_argument("--start-maximized")
         chrome_options.add_argument(f"--user-agent={config.user_agent}")
         chrome_options.add_argument("--disable-blink-features=AutomationControlled")
         chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
         chrome_options.add_experimental_option('useAutomationExtension', False)
+        chrome_options.add_experimental_option("prefs", {
+            "profile.default_content_setting_values.notifications": 2,
+            "profile.default_content_settings.popups": 0,
+            "profile.managed_default_content_settings.images": 2
+        })
         
         driver = webdriver.Chrome(options=chrome_options)
         
         # Execute script to remove webdriver property
         driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+        driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
+        driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']})")
         
         return driver
     
@@ -65,8 +76,7 @@ class ScraperManager:
         """Get the scraper class for a given site."""
         scraper_classes = {
             'betevo88': BetEvo88Scraper,
-            # Add more scrapers here as they're implemented
-            # 'betbanks': BetBanksScraper,
+            'betbanks': BetBanksScraper,
         }
         
         return scraper_classes.get(site_name)
