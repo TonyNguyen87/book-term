@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
 from selenium.webdriver.remote.webdriver import WebDriver
 from bs4 import BeautifulSoup, Tag
+import time
 
 from utils.logger import get_logger
 
@@ -116,6 +117,65 @@ class BetBanksSessionManager:
             self.logger.error(f"Login error: {e}")
             return None
     
+    def login_with_selenium(self, username: str, password: str, driver: WebDriver) -> bool:
+        """
+        Login to BetBanks directly using Selenium.
+        
+        Args:
+            username: BetBanks username
+            password: BetBanks password
+            driver: Selenium WebDriver instance
+            
+        Returns:
+            True if login successful, False otherwise
+        """
+        try:
+            self.logger.info("Attempting login to BetBanks using Selenium")
+            
+            # Navigate to login page
+            driver.get("https://www.betbanks.com")
+            
+            # Wait for page to load
+            time.sleep(3)
+            
+            # Find and fill username field using known selector
+            username_field = driver.find_element("css selector", "input[name='account']")
+            username_field.clear()
+            username_field.send_keys(username)
+            
+            # Find and fill password field using known selector
+            password_field = driver.find_element("css selector", "input[name='password']")
+            password_field.clear()
+            password_field.send_keys(password)
+            
+            # Find and fill IdBook field if it exists
+            try:
+                idbook_field = driver.find_element("css selector", "input[name='IdBook']")
+                idbook_field.clear()
+                idbook_field.send_keys("173,187")
+            except:
+                self.logger.debug("IdBook field not found, skipping")
+            
+            # Find and click the Login button using known selector
+            login_button = driver.find_element("css selector", "button.btn.btn-success.d-block")
+            login_button.click()
+            
+            # Wait for redirect
+            time.sleep(3)
+            
+            # Check if login was successful
+            current_url = driver.current_url.lower()
+            if "login" not in current_url and "err=" not in current_url:
+                self.logger.info("Selenium login successful")
+                return True
+            else:
+                self.logger.error(f"Selenium login failed - URL: {driver.current_url}")
+                return False
+                
+        except Exception as e:
+            self.logger.error(f"Selenium login error: {e}")
+            return False
+    
     def save_requests_session(self, session: requests.Session) -> bool:
         """
         Save requests session data.
@@ -206,18 +266,39 @@ class BetBanksSessionManager:
             driver.get("https://classic.betbanks.com")
             
             # Transfer cookies
+            cookies_transferred = 0
             for cookie in session.cookies:
                 try:
-                    driver.add_cookie({
+                    cookie_dict = {
                         'name': cookie.name,
                         'value': cookie.value,
                         'domain': cookie.domain,
                         'path': cookie.path
-                    })
+                    }
+                    
+                    # Add optional cookie attributes if they exist
+                    if cookie.secure:
+                        cookie_dict['secure'] = cookie.secure
+                    if cookie.expires:
+                        cookie_dict['expiry'] = cookie.expires
+                    if cookie.has_nonstandard_attr('HttpOnly'):
+                        cookie_dict['httpOnly'] = True
+                    
+                    driver.add_cookie(cookie_dict)
+                    cookies_transferred += 1
+                    self.logger.debug(f"Transferred cookie: {cookie.name}")
                 except Exception as e:
                     self.logger.debug(f"Could not transfer cookie {cookie.name}: {e}")
             
-            self.logger.info(f"Transferred {len(session.cookies)} cookies to Selenium driver")
+            self.logger.info(f"Transferred {cookies_transferred}/{len(session.cookies)} cookies to Selenium driver")
+            
+            # Also try to transfer any session data from the requests session
+            if hasattr(session, 'headers'):
+                # Set any relevant headers
+                user_agent = session.headers.get('User-Agent')
+                if user_agent:
+                    driver.execute_script(f"navigator.userAgent = '{user_agent}';")
+            
             return True
             
         except Exception as e:

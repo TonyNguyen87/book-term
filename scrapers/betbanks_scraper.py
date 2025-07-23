@@ -31,37 +31,53 @@ class BetBanksScraper(BaseScraper):
     
     def login(self, username: str, password: str) -> bool:
         """
-        Log in to betbanks.com using session manager
+        Log in to betbanks.com using session management
         """
         try:
             self.logger.info("Attempting login to betbanks.com using session manager")
             
-            # Try to load existing session first
-            session = self.session_manager.load_requests_session()
-            if session:
-                self.logger.info("Using existing session")
-                # Transfer session to Selenium driver
-                if self.session_manager.transfer_session_to_selenium(session, self.driver):
-                    return True
+            # Try to load existing Selenium session first
+            if self.session_manager.load_selenium_session(self.driver):
+                self.logger.info("Using existing Selenium session")
+                
+                # Test if session is still valid by navigating to classic domain
+                self.driver.get("https://classic.betbanks.com")
+                time.sleep(3)
+                current_url = self.driver.current_url.lower()
+                
+                if "login" in current_url or "sessionend" in current_url:
+                    self.logger.warning("Existing session is expired, performing fresh login")
+                    self.session_manager.clear_session()
                 else:
-                    self.logger.warning("Failed to transfer session to Selenium, will perform fresh login")
+                    self.logger.info("Existing session is valid")
+                    return True
             
-            # Perform fresh login
-            session = self.session_manager.login_with_requests(username, password)
-            if session:
-                self.logger.info("Fresh login successful")
+            # Perform fresh Selenium login
+            if self.session_manager.login_with_selenium(username, password, self.driver):
+                self.logger.info("Fresh Selenium login successful on www.betbanks.com")
                 
-                # Save the session
-                self.session_manager.save_requests_session(session)
+                # Transfer session to classic.betbanks.com
+                self.logger.info("Transferring session to classic.betbanks.com")
+                self.driver.get("https://classic.betbanks.com")
+                time.sleep(3)
                 
-                # Transfer session to Selenium driver
-                if self.session_manager.transfer_session_to_selenium(session, self.driver):
-                    return True
-                else:
-                    self.logger.error("Failed to transfer session to Selenium")
+                # Check if session transferred successfully
+                current_url = self.driver.current_url.lower()
+                if "login" in current_url or "sessionend" in current_url:
+                    self.logger.error("Session transfer to classic domain failed")
                     return False
+                else:
+                    self.logger.info("Session successfully transferred to classic domain")
+                    
+                    # Save the successful session
+                    if self.session_manager.save_selenium_session(self.driver):
+                        self.logger.info("Session saved successfully")
+                    else:
+                        self.logger.warning("Failed to save session")
+                    
+                    return True
             else:
-                self.logger.error("Fresh login failed")
+                self.logger.error("Fresh Selenium login failed")
                 return False
                 
         except Exception as e:
@@ -75,93 +91,161 @@ class BetBanksScraper(BaseScraper):
         try:
             self.logger.info("Navigating to odds page")
             
-            # Navigate to the odds URL
-            self.driver.get(self.config.odds_url)
-            time.sleep(5)
+            # First, try to find navigation links on the current page
+            self.logger.info("Looking for navigation links to odds/sports")
+            
+            # Common navigation selectors
+            nav_selectors = [
+                "a[href*='sports']",
+                "a[href*='odds']", 
+                "a[href*='wager']",
+                "a[href*='bet']",
+                "a:contains('Sports')",
+                "a:contains('Odds')",
+                "a:contains('Wager')",
+                "a:contains('Bet')",
+                ".nav-link",
+                ".navbar-nav a"
+            ]
+            
+            nav_found = False
+            for selector in nav_selectors:
+                try:
+                    nav_links = self.driver.find_elements("css selector", selector)
+                    for link in nav_links:
+                        href = link.get_attribute("href")
+                        text = link.text.strip()
+                        if href and ("sports" in href.lower() or "odds" in href.lower() or "wager" in href.lower()):
+                            self.logger.info(f"Found navigation link: {text} -> {href}")
+                            link.click()
+                            time.sleep(3)
+                            nav_found = True
+                            break
+                    if nav_found:
+                        break
+                except Exception as e:
+                    continue
+            
+            if not nav_found:
+                self.logger.info("No navigation links found, trying direct URL")
+                # Navigate to the odds URL
+                self.driver.get(self.config.odds_url)
+                time.sleep(5)
             
             # Log current URL for debugging
             current_url = self.driver.current_url
             self.logger.info(f"Current URL after navigation: {current_url}")
             
-            # Take a screenshot for debugging if not headless
+            # Take a screenshot for debugging (works in headless mode too)
             try:
-                chrome_options = self.driver.capabilities.get('goog:chromeOptions', {})
-                args = chrome_options.get('args', [])
-                if '--headless' not in args:
-                    self.driver.save_screenshot("betbanks_navigation_debug.png")
-                    self.logger.info("Saved navigation debug screenshot")
+                self.driver.save_screenshot("betbanks_navigation_debug.png")
+                self.logger.info("Saved navigation debug screenshot")
             except Exception as e:
                 self.logger.debug(f"Could not save screenshot: {e}")
             
             # Check if we're on the CreateSports page where we need to select NFL
             current_url = self.driver.current_url.lower()
             if "createsports" in current_url:
-                self.logger.info("On CreateSports page, selecting NFL")
+                self.logger.info("On CreateSports page, proceeding with NFL selection")
                 
-                # Look for the NFL checkbox
-                nfl_checkbox = self._find_element_safe("input[type='checkbox'][id='11'][name='lg_1']")
+                # Step 1: Click the FOOTBALL dropdown menu button
+                self.logger.info("Step 1: Looking for FOOTBALL dropdown menu button")
+                football_dropdown = self._find_element_safe("#sport-1")
+                if not football_dropdown:
+                    # Try alternative selectors
+                    football_dropdown = self._find_element_safe("div[id='sport-1']")
+                
+                if football_dropdown:
+                    self.logger.info("Found FOOTBALL dropdown button, clicking it")
+                    football_dropdown.click()
+                    time.sleep(2)
+                    
+                    # Check if dropdown is expanded
+                    aria_expanded = football_dropdown.get_attribute("aria-expanded")
+                    self.logger.info(f"Dropdown aria-expanded attribute: {aria_expanded}")
+                else:
+                    self.logger.warning("Could not find FOOTBALL dropdown button with id='sport-1'")
+                    return False
+                
+                # Step 2: Select the NFL checkbox
+                self.logger.info("Step 2: Looking for NFL checkbox")
+                nfl_checkbox = self._find_element_safe("#Check-1")
                 if not nfl_checkbox:
-                    # Try alternative selectors for NFL checkbox
-                    nfl_checkbox = self._find_element_safe("input[type='checkbox'][data-createsport='true']")
+                    # Try alternative selectors
+                    nfl_checkbox = self._find_element_safe("input[id='Check-1']")
+                    if not nfl_checkbox:
+                        nfl_checkbox = self._find_element_safe("input[type='checkbox'][id='Check-1']")
                 
                 if nfl_checkbox:
                     # Check if checkbox is not already selected
                     if not nfl_checkbox.is_selected():
-                        self.logger.info("Selecting NFL checkbox")
+                        self.logger.info("NFL checkbox found, clicking to select it")
                         nfl_checkbox.click()
                         time.sleep(2)
+                        
+                        # Verify it was selected
+                        if nfl_checkbox.is_selected():
+                            self.logger.info("NFL checkbox successfully selected")
+                        else:
+                            self.logger.warning("NFL checkbox click did not select it")
                     else:
                         self.logger.info("NFL checkbox already selected")
-                    
-                    # Now look for the Continue button
-                    continue_button = self._find_element_safe("input[type='submit'][name='ctl00$WagerContent$btn_Continue']")
-                    if not continue_button:
-                        # Try alternative selectors for Continue button
-                        continue_button = self._find_element_safe("input[type='submit'][id='ctl00_WagerContent_btn_Continue']")
-                    
-                    if continue_button:
-                        # Wait for button to become enabled (it might be disabled initially)
-                        max_wait = 10
-                        wait_count = 0
-                        while wait_count < max_wait:
-                            if not continue_button.get_attribute("disabled"):
-                                self.logger.info("Continue button is enabled, clicking it")
-                                continue_button.click()
-                                time.sleep(5)
-                                break
-                            else:
-                                self.logger.debug(f"Continue button still disabled, waiting... ({wait_count + 1}/{max_wait})")
-                                time.sleep(1)
-                                wait_count += 1
-                        
-                        if wait_count >= max_wait:
-                            self.logger.warning("Continue button remained disabled after waiting")
-                    else:
-                        self.logger.warning("Could not find Continue button")
                 else:
-                    self.logger.warning("Could not find NFL checkbox")
-            
-            # Look for NFL/Football section if we're on a different page
-            nfl_selectors = [
-                "a:contains('NFL')",
-                "a:contains('Football')", 
-                "a:contains('American Football')",
-                "td:contains('NFL')",
-                "td:contains('Football')"
-            ]
-            
-            nfl_found = False
-            for selector in nfl_selectors:
-                nfl_link = self._find_element_safe(selector)
-                if nfl_link:
-                    nfl_link.click()
-                    self.logger.info(f"Clicked on NFL link using selector: {selector}")
-                    nfl_found = True
-                    time.sleep(3)
-                    break
-            
-            if not nfl_found:
-                self.logger.info("No NFL selection needed, proceeding with current page")
+                    self.logger.warning("Could not find NFL checkbox with id='Check-1'")
+                    return False
+                
+                # Step 3: Click the Continue button
+                self.logger.info("Step 3: Looking for Continue button")
+                continue_button = self._find_element_safe("input[name='ctl00$WagerContent$btn_Continue']")
+                if not continue_button:
+                    # Try alternative selectors
+                    continue_button = self._find_element_safe("#ctl00_WagerContent_btn_Continue")
+                    if not continue_button:
+                        continue_button = self._find_element_safe("input[id='ctl00_WagerContent_btn_Continue']")
+                
+                if continue_button:
+                    # Wait for button to become enabled (it might be disabled initially)
+                    self.logger.info("Continue button found, checking if it's enabled")
+                    max_wait = 15
+                    wait_count = 0
+                    
+                    while wait_count < max_wait:
+                        disabled = continue_button.get_attribute("disabled")
+                        if disabled is None or disabled == "false":
+                            self.logger.info("Continue button is enabled, clicking it")
+                            continue_button.click()
+                            time.sleep(5)
+                            
+                            # Log the new URL after clicking continue
+                            new_url = self.driver.current_url
+                            self.logger.info(f"After clicking Continue, new URL: {new_url}")
+                            
+                            # Take another screenshot after navigation
+                            try:
+                                self.driver.save_screenshot("betbanks_after_continue.png")
+                                self.logger.info("Saved post-continue screenshot")
+                            except Exception as e:
+                                self.logger.debug(f"Could not save post-continue screenshot: {e}")
+                            
+                            return True
+                        else:
+                            self.logger.debug(f"Continue button still disabled, waiting... ({wait_count + 1}/{max_wait})")
+                            time.sleep(1)
+                            wait_count += 1
+                    
+                    if wait_count >= max_wait:
+                        self.logger.warning("Continue button remained disabled after waiting")
+                        return False
+                else:
+                    self.logger.warning("Could not find Continue button with name='ctl00$WagerContent$btn_Continue'")
+                    return False
+            else:
+                self.logger.info("Not on CreateSports page, checking if already on odds page")
+                
+                # If we're already on an odds page, that's fine
+                if "odds" in current_url or "wager" in current_url:
+                    self.logger.info("Already on an odds/wager page")
+                    return True
             
             return True
             
