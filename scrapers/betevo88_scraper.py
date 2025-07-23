@@ -253,15 +253,19 @@ class BetEvo88Scraper(BaseScraper):
                 self.logger.error(f"Error finding buttons: {e}")
             
             try:
-                # First try to find the Continue button by text content
-                continue_button = self.driver.find_element(By.XPATH, "//button[text()='CONTINUE']")
+                # First try to find the Continue button - it's actually a radio input with id btn-continue
+                continue_button = self.driver.find_element(By.XPATH, "//input[@id='btn-continue']")
                 continue_button.click()
-                self.logger.info("Clicked Continue button")
+                self.logger.info("Clicked Continue button (radio input)")
                 time.sleep(5)  # Wait for schedule page to load
             except Exception as e:
-                self.logger.debug(f"Could not find Continue button by text: {e}")
+                self.logger.debug(f"Could not find Continue button by radio input: {e}")
                 # Try alternative selectors for continue button
                 continue_selectors = [
+                    "//label[contains(text(), 'CONTINUE')]",  # Label containing CONTINUE text
+                    "//label[@for='btn-continue']",  # Label for the radio input
+                    "//input[@name='btn-continue']",  # Radio input by name
+                    "//button[text()='CONTINUE']",
                     "//button[contains(text(), 'Continue')]",
                     "//button[contains(text(), 'CONTINUE')]",
                     "//button[@class='btn btn-actions']",
@@ -295,44 +299,14 @@ class BetEvo88Scraper(BaseScraper):
             return False
     
     def extract_odds(self) -> List[Dict[str, Any]]:
-        """Extract odds data from the current page"""
+        """Extract odds data from the current page using bulk extraction"""
         try:
-            self.logger.info("Extracting odds data")
+            self.logger.info("Starting bulk odds extraction")
             
-            odds_data = []
+            # Use ultra-fast bulk extraction
             
-            # Find all game rows
-            game_rows = self._find_elements_safe(self.config.selectors["game_row"])
-            self.logger.info(f"Found {len(game_rows)} game rows")
-            
-            if not game_rows:
-                return []
-            
-            # Process each game row
-            current_date = "N/A"
-            for i, game_row in enumerate(game_rows):
-                try:
-                    # Check if this game row contains a date folder
-                    date_folder = game_row.find_elements(By.CSS_SELECTOR, self.config.selectors["date_folder"])
-                    if date_folder:
-                        date_text = date_folder[0].text.strip()
-                        date_text = ' '.join(date_text.split())
-                        current_date = date_text
-                        self.logger.debug(f"Found date: {current_date}")
-                        continue
-                    
-                    # Check if this game row contains a game-time element
-                    game_time_elements = game_row.find_elements(By.CSS_SELECTOR, self.config.selectors["game_time"])
-                    if game_time_elements:
-                        game_data = self._extract_game_data(game_time_elements[0], current_date)
-                        if game_data:
-                            odds_data.append(game_data)
-                            self.logger.debug(f"Extracted game: {game_data['description']}")
-                        continue
-                    
-                except Exception as e:
-                    self.logger.error(f"Error processing game row {i+1}: {e}")
-                    continue
+            # Use bulk extraction method
+            odds_data = self._extract_odds_bulk()
             
             self.logger.info(f"Successfully extracted {len(odds_data)} games")
             return odds_data
@@ -340,6 +314,430 @@ class BetEvo88Scraper(BaseScraper):
         except Exception as e:
             self.logger.error(f"Error extracting odds: {e}")
             return []
+    
+    def _process_all_game_rows_efficient(self, game_rows) -> List[Dict[str, Any]]:
+        """Process all game rows efficiently using direct CSS selectors"""
+        odds_data = []
+        current_date = "N/A"
+        
+        for i in range(len(game_rows)):
+            self.logger.info(f"Processing game row {i+1}/{len(game_rows)}")
+            try:
+                game_row = game_rows[i]
+                
+                # Check if this game row contains a date folder
+                date_folder = game_row.find_elements(By.CSS_SELECTOR, ".folder-label")
+                if date_folder:
+                    date_text = date_folder[0].text.strip()
+                    date_text = ' '.join(date_text.split())
+                    current_date = date_text
+                    self.logger.debug(f"Found date: {current_date}")
+                    continue
+                
+                # Check if this game row contains game time and description
+                time_element = game_row.find_elements(By.CSS_SELECTOR, ".time-desktop")
+                description_element = game_row.find_elements(By.CSS_SELECTOR, ".description-desktop")
+                
+                if time_element and description_element:
+                    time_text = time_element[0].text.strip()
+                    description_text = description_element[0].text.strip()
+                    
+                    self.logger.debug(f"Found game: {time_text} - {description_text}")
+                    
+                    # Find the next two team rows
+                    team_rows = self._find_team_rows_by_selectors(i)
+                    if len(team_rows) >= 2:
+                        game_data = self._extract_game_data_by_selectors(
+                            time_text, description_text, current_date, team_rows[0], team_rows[1]
+                        )
+                        if game_data:
+                            odds_data.append(game_data)
+                            self.logger.debug(f"Extracted game: {game_data['description']}")
+                    continue
+                
+            except Exception as e:
+                self.logger.error(f"Error processing game row {i+1}: {e}")
+                continue
+        
+        return odds_data
+    
+    def _extract_odds_bulk(self) -> List[Dict[str, Any]]:
+        """Extract all odds data in bulk using direct CSS selectors - ULTRA FAST"""
+        try:
+            odds_data = []
+            current_date = "N/A"
+            
+            # Get ALL elements at once - no individual searches
+            folder_labels = self.driver.find_elements(By.CSS_SELECTOR, ".folder-label")
+            time_elements = self.driver.find_elements(By.CSS_SELECTOR, ".time-desktop")
+            desc_elements = self.driver.find_elements(By.CSS_SELECTOR, ".description-desktop")
+            
+            # Get all the betting data elements in bulk
+            spread_points = self.driver.find_elements(By.CSS_SELECTOR, ".spread-cell .points")
+            spread_odds = self.driver.find_elements(By.CSS_SELECTOR, ".spread-cell .line-small-info")
+            moneyline_values = self.driver.find_elements(By.CSS_SELECTOR, ".moneyline-cell .straight-cell")
+            total_points = self.driver.find_elements(By.CSS_SELECTOR, ".total-cell .points")
+            total_odds = self.driver.find_elements(By.CSS_SELECTOR, ".total-cell .line-small-info")
+            
+            # Get team names - be more specific about team name extraction
+            team_info_elements = self.driver.find_elements(By.CSS_SELECTOR, ".team-info")
+            
+            self.logger.info(f"Ultra-fast bulk extraction found:")
+            self.logger.info(f"  - {len(folder_labels)} date folders")
+            self.logger.info(f"  - {len(time_elements)} game times")
+            self.logger.info(f"  - {len(desc_elements)} game descriptions")
+            self.logger.info(f"  - {len(spread_points)} spread points")
+            self.logger.info(f"  - {len(moneyline_values)} moneyline values")
+            self.logger.info(f"  - {len(total_points)} total points")
+            self.logger.info(f"  - {len(team_info_elements)} team info elements")
+            
+            # Process dates first
+            for folder in folder_labels:
+                date_text = folder.text.strip()
+                date_text = ' '.join(date_text.split())
+                current_date = date_text
+                self.logger.debug(f"Found date: {current_date}")
+            
+            # Extract team names from team_info_elements
+            team_names = []
+            for team_info in team_info_elements:
+                # Get the text content of the team-info element
+                team_text = team_info.text.strip()
+                # Split by newlines and find the team name (usually the longest text that's not empty)
+                lines = [line.strip() for line in team_text.split('\n') if line.strip()]
+                if lines:
+                    # Find the line that looks like a team name (not empty, not a number, longer than 2 chars)
+                    for line in lines:
+                        if line and not line.isdigit() and len(line) > 2 and ' vs ' not in line:
+                            team_names.append(line)
+                            break
+            
+            self.logger.info(f"Found {len(team_names)} team names")
+            
+            # Process games - each game has a time and description
+            for i in range(len(time_elements)):
+                if i < len(desc_elements):
+                    time_text = time_elements[i].text.strip()
+                    desc_text = desc_elements[i].text.strip()
+                    
+                    # Calculate indices for this game's data
+                    team1_index = i * 2
+                    team2_index = i * 2 + 1
+                    
+                    # Get team names
+                    team1_name = team_names[team1_index] if team1_index < len(team_names) else "N/A"
+                    team2_name = team_names[team2_index] if team2_index < len(team_names) else "N/A"
+                    
+                    # Get spread data
+                    team1_spread = spread_points[team1_index].text.strip() if team1_index < len(spread_points) else "N/A"
+                    team2_spread = spread_points[team2_index].text.strip() if team2_index < len(spread_points) else "N/A"
+                    
+                    # Add odds to spreads if available
+                    if team1_index < len(spread_odds):
+                        team1_spread += f" {spread_odds[team1_index].text.strip()}"
+                    if team2_index < len(spread_odds):
+                        team2_spread += f" {spread_odds[team2_index].text.strip()}"
+                    
+                    # Get moneyline data
+                    team1_moneyline = moneyline_values[team1_index].text.strip() if team1_index < len(moneyline_values) else "N/A"
+                    team2_moneyline = moneyline_values[team2_index].text.strip() if team2_index < len(moneyline_values) else "N/A"
+                    
+                    # Get total data
+                    team1_total = total_points[team1_index].text.strip() if team1_index < len(total_points) else "N/A"
+                    team2_total = total_points[team2_index].text.strip() if team2_index < len(total_points) else "N/A"
+                    
+                    # Add odds to totals if available
+                    if team1_index < len(total_odds):
+                        team1_total += f" {total_odds[team1_index].text.strip()}"
+                    if team2_index < len(total_odds):
+                        team2_total += f" {total_odds[team2_index].text.strip()}"
+                    
+                    game_entry = {
+                        'date': current_date,
+                        'time': time_text,
+                        'description': desc_text,
+                        'team1': team1_name,
+                        'team1_spread': team1_spread,
+                        'team1_moneyline': team1_moneyline,
+                        'team1_total': team1_total,
+                        'team2': team2_name,
+                        'team2_spread': team2_spread,
+                        'team2_moneyline': team2_moneyline,
+                        'team2_total': team2_total,
+                        'source': self.config.name,
+                        'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                    }
+                    
+                    odds_data.append(game_entry)
+                    self.logger.debug(f"Extracted game {i+1}: {game_entry['description']}")
+            
+            return odds_data
+            
+        except Exception as e:
+            self.logger.error(f"Error in ultra-fast bulk extraction: {e}")
+            return []
+    
+    def _extract_team_data_bulk(self, team_element) -> Dict[str, str]:
+        """Extract team data from a team element using bulk selectors"""
+        team_data = {
+            'name': 'N/A',
+            'spread': 'N/A',
+            'moneyline': 'N/A',
+            'total': 'N/A'
+        }
+        
+        try:
+            # Get team name - look for the text content in the team-info div
+            team_name_elements = team_element.find_elements(By.CSS_SELECTOR, "div")
+            for element in team_name_elements:
+                text = element.text.strip()
+                if text and not text.isdigit() and len(text) > 2:  # Likely a team name
+                    team_data['name'] = text
+                    break
+            
+            # Get the parent row to find spread, moneyline, total cells
+            parent_row = team_element.find_element(By.XPATH, "./..")
+            
+            # Find spread cell
+            spread_cells = parent_row.find_elements(By.CSS_SELECTOR, ".spread-cell")
+            if spread_cells:
+                spread_points = spread_cells[0].find_elements(By.CSS_SELECTOR, ".points")
+                spread_odds = spread_cells[0].find_elements(By.CSS_SELECTOR, ".line-small-info")
+                if spread_points and spread_odds:
+                    team_data['spread'] = f"{spread_points[0].text.strip()} {spread_odds[0].text.strip()}"
+                elif spread_points:
+                    team_data['spread'] = spread_points[0].text.strip()
+            
+            # Find moneyline cell
+            moneyline_cells = parent_row.find_elements(By.CSS_SELECTOR, ".moneyline-cell")
+            if moneyline_cells:
+                moneyline_elements = moneyline_cells[0].find_elements(By.CSS_SELECTOR, ".straight-cell")
+                if moneyline_elements:
+                    team_data['moneyline'] = moneyline_elements[0].text.strip()
+            
+            # Find total cell
+            total_cells = parent_row.find_elements(By.CSS_SELECTOR, ".total-cell")
+            if total_cells:
+                total_points = total_cells[0].find_elements(By.CSS_SELECTOR, ".points")
+                total_odds = total_cells[0].find_elements(By.CSS_SELECTOR, ".line-small-info")
+                if total_points and total_odds:
+                    team_data['total'] = f"{total_points[0].text.strip()} {total_odds[0].text.strip()}"
+                elif total_points:
+                    team_data['total'] = total_points[0].text.strip()
+            
+        except Exception as e:
+            self.logger.debug(f"Error extracting team data bulk: {e}")
+        
+        return team_data
+    
+    def _find_team_rows_by_selectors(self, game_row_index: int) -> List:
+        """Find team rows using specific CSS selectors"""
+        team_rows = []
+        
+        try:
+            if hasattr(self, '_all_game_rows') and self._all_game_rows:
+                all_game_rows = self._all_game_rows
+                
+                # Look for the next two game-row elements that contain team info
+                for j in range(game_row_index + 1, len(all_game_rows)):
+                    next_row = all_game_rows[j]
+                    
+                    # Check if this row contains team info (has team-info class)
+                    team_info = next_row.find_elements(By.CSS_SELECTOR, ".team-info")
+                    if team_info:
+                        team_rows.append(next_row)
+                        if len(team_rows) >= 2:
+                            break
+        except Exception as e:
+            self.logger.error(f"Error finding team rows by selectors: {e}")
+        
+        return team_rows
+    
+    def _extract_game_data_by_selectors(self, time_text: str, description_text: str, date_text: str, team1_row, team2_row) -> Optional[Dict[str, Any]]:
+        """Extract game data using specific CSS selectors"""
+        try:
+            # Extract team 1 data
+            team1_data = self._extract_team_data_by_selectors(team1_row)
+            team2_data = self._extract_team_data_by_selectors(team2_row)
+            
+            # Create game entry
+            game_entry = {
+                'date': date_text,
+                'time': time_text,
+                'description': description_text,
+                'team1': team1_data['name'],
+                'team1_spread': team1_data['spread'],
+                'team1_moneyline': team1_data['moneyline'],
+                'team1_total': team1_data['total'],
+                'team2': team2_data['name'],
+                'team2_spread': team2_data['spread'],
+                'team2_moneyline': team2_data['moneyline'],
+                'team2_total': team2_data['total'],
+                'source': self.config.name,
+                'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            }
+            
+            return game_entry
+            
+        except Exception as e:
+            self.logger.error(f"Error extracting game data by selectors: {e}")
+            return None
+    
+    def _extract_team_data_by_selectors(self, team_row) -> Dict[str, str]:
+        """Extract team data using specific CSS selectors"""
+        team_data = {
+            'name': 'N/A',
+            'spread': 'N/A',
+            'moneyline': 'N/A',
+            'total': 'N/A'
+        }
+        
+        try:
+            # Extract team name
+            team_name_element = team_row.find_elements(By.CSS_SELECTOR, ".team-info div")
+            if team_name_element:
+                team_data['name'] = team_name_element[0].text.strip()
+            
+            # Extract spread
+            spread_points = team_row.find_elements(By.CSS_SELECTOR, ".spread-cell .points")
+            spread_odds = team_row.find_elements(By.CSS_SELECTOR, ".spread-cell .line-small-info")
+            if spread_points and spread_odds:
+                team_data['spread'] = f"{spread_points[0].text.strip()} {spread_odds[0].text.strip()}"
+            elif spread_points:
+                team_data['spread'] = spread_points[0].text.strip()
+            
+            # Extract moneyline
+            moneyline_element = team_row.find_elements(By.CSS_SELECTOR, ".moneyline-cell .straight-cell")
+            if moneyline_element:
+                team_data['moneyline'] = moneyline_element[0].text.strip()
+            
+            # Extract total
+            total_points = team_row.find_elements(By.CSS_SELECTOR, ".total-cell .points")
+            total_odds = team_row.find_elements(By.CSS_SELECTOR, ".total-cell .line-small-info")
+            if total_points and total_odds:
+                team_data['total'] = f"{total_points[0].text.strip()} {total_odds[0].text.strip()}"
+            elif total_points:
+                team_data['total'] = total_points[0].text.strip()
+            
+        except Exception as e:
+            self.logger.debug(f"Error extracting team data by selectors: {e}")
+        
+        return team_data
+    
+    def _extract_game_data_ultra_fast(self, game_row_index: int, game_row, date_text: str) -> Optional[Dict[str, Any]]:
+        """Extract game data ultra-fast with minimal operations"""
+        try:
+            game_row_text = game_row.text.strip()
+            
+            # Extract time and description from the game row text
+            time_text = "N/A"
+            description_text = "N/A"
+            
+            # Parse the text to extract time and teams - ultra-fast approach
+            lines = game_row_text.split('\n')
+            
+            # Find time and description in one pass
+            for line in lines:
+                line = line.strip()
+                if any(time_indicator in line for time_indicator in ['ET', 'PT', 'CT', 'MT']):
+                    time_text = line
+                    if ' vs ' in line:
+                        description_text = line.replace(time_text, '').strip()
+                    break
+            
+            # If we didn't find description in the time line, look for it in other lines
+            if description_text == "N/A":
+                for line in lines:
+                    if ' vs ' in line:
+                        description_text = line.strip()
+                        break
+            
+            # Find team rows using the stored game rows (no re-finding)
+            team_rows = []
+            if hasattr(self, '_all_game_rows') and self._all_game_rows:
+                all_game_rows = self._all_game_rows
+                
+                # Look for the next two game-row elements that contain team data
+                for j in range(game_row_index + 1, len(all_game_rows)):
+                    next_row = all_game_rows[j]
+                    next_row_text = next_row.text.strip()
+                    
+                    # Check if this row contains team data (has odds but no time/date)
+                    if (any(odds_indicator in next_row_text for odds_indicator in ['+', '-', '½', 'o', 'u']) and
+                        not any(time_indicator in next_row_text for time_indicator in ['ET', 'PT', 'CT', 'MT']) and
+                        not any(day in next_row_text.lower() for day in ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])):
+                        
+                        team_rows.append(next_row)
+                        if len(team_rows) >= 2:
+                            break
+            
+            if len(team_rows) < 2:
+                return None
+            
+            # Extract team data ultra-fast
+            team1_data = self._extract_team_data_ultra_fast(team_rows[0])
+            team2_data = self._extract_team_data_ultra_fast(team_rows[1])
+            
+            # Create game entry
+            game_entry = {
+                'date': date_text,
+                'time': time_text,
+                'description': description_text,
+                'team1': team1_data['name'],
+                'team1_spread': team1_data['spread'],
+                'team1_moneyline': team1_data['moneyline'],
+                'team1_total': team1_data['total'],
+                'team2': team2_data['name'],
+                'team2_spread': team2_data['spread'],
+                'team2_moneyline': team2_data['moneyline'],
+                'team2_total': team2_data['total'],
+                'source': self.config.name,
+                'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            }
+            
+            return game_entry
+            
+        except Exception as e:
+            self.logger.error(f"Error extracting game data ultra-fast: {e}")
+            return None
+    
+    def _extract_team_data_ultra_fast(self, team_row) -> Dict[str, str]:
+        """Extract team data ultra-fast with minimal operations"""
+        team_data = {
+            'name': 'N/A',
+            'spread': 'N/A',
+            'moneyline': 'N/A',
+            'total': 'N/A'
+        }
+        
+        try:
+            team_row_text = team_row.text.strip()
+            lines = team_row_text.split('\n')
+            
+            # Extract team name (first line)
+            if lines:
+                team_data['name'] = lines[0].strip()
+            
+            # Extract spread, moneyline, and total from the text in one pass
+            for line in lines:
+                line = line.strip()
+                
+                # Look for spread (contains ½ and + or -)
+                if '½' in line and ('+' in line or '-' in line):
+                    team_data['spread'] = line
+                
+                # Look for moneyline (just + or - numbers, no ½)
+                elif ('+' in line or '-' in line) and '½' not in line and line.replace('+', '').replace('-', '').isdigit():
+                    team_data['moneyline'] = line
+                
+                # Look for total (o or u followed by number)
+                elif line.startswith('o') or line.startswith('u'):
+                    team_data['total'] = line
+            
+        except Exception as e:
+            self.logger.debug(f"Error extracting team data ultra-fast: {e}")
+        
+        return team_data
     
     def is_authenticated(self) -> bool:
         """Check if the current session is authenticated"""
@@ -377,8 +775,245 @@ class BetEvo88Scraper(BaseScraper):
             self.logger.error(f"Error checking authentication: {e}")
             return False
     
+    def _extract_game_data_efficient(self, game_row_index: int, game_row, date_text: str) -> Optional[Dict[str, Any]]:
+        """Extract game data efficiently using the provided game row element"""
+        try:
+            self.logger.debug(f"Starting _extract_game_data_efficient for index {game_row_index}")
+            
+            game_row_text = game_row.text.strip()
+            self.logger.debug(f"Game row text: {game_row_text[:100]}...")
+            
+            # Extract time and description from the game row text
+            time_text = "N/A"
+            description_text = "N/A"
+            
+            # Parse the text to extract time and teams
+            lines = game_row_text.split('\n')
+            self.logger.debug(f"Found {len(lines)} lines in game row")
+            
+            for line in lines:
+                line = line.strip()
+                if any(time_indicator in line for time_indicator in ['ET', 'PT', 'CT', 'MT']):
+                    # This line contains time information
+                    time_text = line
+                    self.logger.debug(f"Found time: {time_text}")
+                    # Look for team information in the same line or next lines
+                    if ' vs ' in line:
+                        description_text = line.replace(time_text, '').strip()
+                    break
+            
+            # If we didn't find description in the time line, look for it in other lines
+            if description_text == "N/A":
+                for line in lines:
+                    if ' vs ' in line:
+                        description_text = line.strip()
+                        break
+            
+            self.logger.debug(f"Time: {time_text}, Description: {description_text}")
+            
+            # Find the next two game rows that contain team data
+            self.logger.debug("Looking for team rows...")
+            team_rows = self._find_team_rows_efficient(game_row_index, game_row)
+            self.logger.debug(f"Found {len(team_rows)} team rows")
+            
+            if len(team_rows) < 2:
+                self.logger.debug(f"Not enough team rows found for this game: {len(team_rows)}")
+                return None
+            
+            # Extract team data
+            self.logger.debug("Extracting team 1 data...")
+            team1_data = self._extract_team_data_from_row(team_rows[0])
+            self.logger.debug("Extracting team 2 data...")
+            team2_data = self._extract_team_data_from_row(team_rows[1])
+            
+            self.logger.debug(f"Team 1: {team1_data['name']}, Team 2: {team2_data['name']}")
+            
+            # Create game entry
+            game_entry = {
+                'date': date_text,
+                'time': time_text,
+                'description': description_text,
+                'team1': team1_data['name'],
+                'team1_spread': team1_data['spread'],
+                'team1_moneyline': team1_data['moneyline'],
+                'team1_total': team1_data['total'],
+                'team2': team2_data['name'],
+                'team2_spread': team2_data['spread'],
+                'team2_moneyline': team2_data['moneyline'],
+                'team2_total': team2_data['total'],
+                'source': self.config.name,
+                'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            }
+            
+            self.logger.debug("Successfully created game entry")
+            return game_entry
+            
+        except Exception as e:
+            self.logger.error(f"Error extracting game data efficiently: {e}")
+            return None
+    
+    def _extract_game_data_from_row_by_index(self, game_row_index: int, date_text: str) -> Optional[Dict[str, Any]]:
+        """Extract game data from a game row by index to avoid stale element issues (legacy method)"""
+        try:
+            self.logger.debug(f"Starting _extract_game_data_from_row_by_index for index {game_row_index}")
+            
+            # Re-find all game rows to get fresh elements (use shorter timeout)
+            all_game_rows = self._find_elements_safe(self.config.selectors["game_row"], timeout=1)
+            if game_row_index >= len(all_game_rows):
+                self.logger.debug(f"Game row index {game_row_index} is out of bounds")
+                return None
+            
+            game_row = all_game_rows[game_row_index]
+            game_row_text = game_row.text.strip()
+            self.logger.debug(f"Game row text: {game_row_text[:100]}...")
+            
+            # Extract time and description from the game row text
+            time_text = "N/A"
+            description_text = "N/A"
+            
+            # Parse the text to extract time and teams
+            lines = game_row_text.split('\n')
+            self.logger.debug(f"Found {len(lines)} lines in game row")
+            
+            for line in lines:
+                line = line.strip()
+                if any(time_indicator in line for time_indicator in ['ET', 'PT', 'CT', 'MT']):
+                    # This line contains time information
+                    time_text = line
+                    self.logger.debug(f"Found time: {time_text}")
+                    # Look for team information in the same line or next lines
+                    if ' vs ' in line:
+                        description_text = line.replace(time_text, '').strip()
+                    break
+            
+            # If we didn't find description in the time line, look for it in other lines
+            if description_text == "N/A":
+                for line in lines:
+                    if ' vs ' in line:
+                        description_text = line.strip()
+                        break
+            
+            self.logger.debug(f"Time: {time_text}, Description: {description_text}")
+            
+            # Find the next two game rows that contain team data
+            self.logger.debug("Looking for team rows...")
+            team_rows = self._find_team_rows_for_game_row_by_index(game_row_index)
+            self.logger.debug(f"Found {len(team_rows)} team rows")
+            
+            if len(team_rows) < 2:
+                self.logger.debug(f"Not enough team rows found for this game: {len(team_rows)}")
+                return None
+            
+            # Extract team data
+            self.logger.debug("Extracting team 1 data...")
+            team1_data = self._extract_team_data_from_row(team_rows[0])
+            self.logger.debug("Extracting team 2 data...")
+            team2_data = self._extract_team_data_from_row(team_rows[1])
+            
+            self.logger.debug(f"Team 1: {team1_data['name']}, Team 2: {team2_data['name']}")
+            
+            # Create game entry
+            game_entry = {
+                'date': date_text,
+                'time': time_text,
+                'description': description_text,
+                'team1': team1_data['name'],
+                'team1_spread': team1_data['spread'],
+                'team1_moneyline': team1_data['moneyline'],
+                'team1_total': team1_data['total'],
+                'team2': team2_data['name'],
+                'team2_spread': team2_data['spread'],
+                'team2_moneyline': team2_data['moneyline'],
+                'team2_total': team2_data['total'],
+                'source': self.config.name,
+                'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            }
+            
+            self.logger.debug("Successfully created game entry")
+            return game_entry
+            
+        except Exception as e:
+            self.logger.error(f"Error extracting game data from row by index: {e}")
+            return None
+    
+    def _extract_game_data_from_row(self, game_row, date_text: str) -> Optional[Dict[str, Any]]:
+        """Extract game data from a game row that contains time and team information (legacy method)"""
+        try:
+            self.logger.debug("Starting _extract_game_data_from_row")
+            game_row_text = game_row.text.strip()
+            self.logger.debug(f"Game row text: {game_row_text[:100]}...")
+            
+            # Extract time and description from the game row text
+            time_text = "N/A"
+            description_text = "N/A"
+            
+            # Parse the text to extract time and teams
+            lines = game_row_text.split('\n')
+            self.logger.debug(f"Found {len(lines)} lines in game row")
+            
+            for line in lines:
+                line = line.strip()
+                if any(time_indicator in line for time_indicator in ['ET', 'PT', 'CT', 'MT']):
+                    # This line contains time information
+                    time_text = line
+                    self.logger.debug(f"Found time: {time_text}")
+                    # Look for team information in the same line or next lines
+                    if ' vs ' in line:
+                        description_text = line.replace(time_text, '').strip()
+                    break
+            
+            # If we didn't find description in the time line, look for it in other lines
+            if description_text == "N/A":
+                for line in lines:
+                    if ' vs ' in line:
+                        description_text = line.strip()
+                        break
+            
+            self.logger.debug(f"Time: {time_text}, Description: {description_text}")
+            
+            # Find the next two game rows that contain team data
+            self.logger.debug("Looking for team rows...")
+            team_rows = self._find_team_rows_for_game_row(game_row)
+            self.logger.debug(f"Found {len(team_rows)} team rows")
+            
+            if len(team_rows) < 2:
+                self.logger.debug(f"Not enough team rows found for this game: {len(team_rows)}")
+                return None
+            
+            # Extract team data
+            self.logger.debug("Extracting team 1 data...")
+            team1_data = self._extract_team_data_from_row(team_rows[0])
+            self.logger.debug("Extracting team 2 data...")
+            team2_data = self._extract_team_data_from_row(team_rows[1])
+            
+            self.logger.debug(f"Team 1: {team1_data['name']}, Team 2: {team2_data['name']}")
+            
+            # Create game entry
+            game_entry = {
+                'date': date_text,
+                'time': time_text,
+                'description': description_text,
+                'team1': team1_data['name'],
+                'team1_spread': team1_data['spread'],
+                'team1_moneyline': team1_data['moneyline'],
+                'team1_total': team1_data['total'],
+                'team2': team2_data['name'],
+                'team2_spread': team2_data['spread'],
+                'team2_moneyline': team2_data['moneyline'],
+                'team2_total': team2_data['total'],
+                'source': self.config.name,
+                'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            }
+            
+            self.logger.debug("Successfully created game entry")
+            return game_entry
+            
+        except Exception as e:
+            self.logger.error(f"Error extracting game data from row: {e}")
+            return None
+    
     def _extract_game_data(self, game_time_element, date_text: str) -> Optional[Dict[str, Any]]:
-        """Extract game data from a single game time element"""
+        """Extract game data from a single game time element (legacy method)"""
         try:
             # Extract time
             time_text = "N/A"
@@ -446,8 +1081,99 @@ class BetEvo88Scraper(BaseScraper):
             self.logger.error(f"Error extracting game data: {e}")
             return None
     
+    def _find_team_rows_efficient(self, game_row_index: int, game_row) -> List:
+        """Find the team rows efficiently using the existing game rows list"""
+        team_rows = []
+        
+        try:
+            # Use the original game_rows list that was passed to extract_odds
+            # This avoids any re-finding of elements
+            if hasattr(self, '_all_game_rows') and self._all_game_rows:
+                all_game_rows = self._all_game_rows
+            else:
+                # Fallback: get all game rows directly without waits
+                all_game_rows = self.driver.find_elements(By.CSS_SELECTOR, self.config.selectors["game_row"])
+            
+            if game_row_index >= 0 and game_row_index < len(all_game_rows):
+                # Look for the next two game-row elements that contain team data
+                for i in range(game_row_index + 1, len(all_game_rows)):
+                    next_row = all_game_rows[i]
+                    next_row_text = next_row.text.strip()
+                    
+                    # Check if this row contains team data (has odds but no time/date)
+                    if (any(odds_indicator in next_row_text for odds_indicator in ['+', '-', '½', 'o', 'u']) and
+                        not any(time_indicator in next_row_text for time_indicator in ['ET', 'PT', 'CT', 'MT']) and
+                        not any(day in next_row_text.lower() for day in ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])):
+                        
+                        team_rows.append(next_row)
+                        if len(team_rows) >= 2:
+                            break
+        except Exception as e:
+            self.logger.error(f"Error finding team rows efficiently: {e}")
+        
+        return team_rows
+    
+    def _find_team_rows_for_game_row_by_index(self, game_row_index: int) -> List:
+        """Find the team rows that belong to a specific game by index (legacy method)"""
+        team_rows = []
+        
+        try:
+            all_game_rows = self._find_elements_safe(self.config.selectors["game_row"], timeout=1)
+            
+            if game_row_index >= 0 and game_row_index < len(all_game_rows):
+                # Look for the next two game-row elements that contain team data
+                for i in range(game_row_index + 1, len(all_game_rows)):
+                    next_row = all_game_rows[i]
+                    next_row_text = next_row.text.strip()
+                    
+                    # Check if this row contains team data (has odds but no time/date)
+                    if (any(odds_indicator in next_row_text for odds_indicator in ['+', '-', '½', 'o', 'u']) and
+                        not any(time_indicator in next_row_text for time_indicator in ['ET', 'PT', 'CT', 'MT']) and
+                        not any(day in next_row_text.lower() for day in ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])):
+                        
+                        team_rows.append(next_row)
+                        if len(team_rows) >= 2:
+                            break
+        except Exception as e:
+            self.logger.error(f"Error finding team rows for game row by index: {e}")
+        
+        return team_rows
+    
+    def _find_team_rows_for_game_row(self, game_row) -> List:
+        """Find the team rows that belong to a specific game (legacy method)"""
+        team_rows = []
+        
+        try:
+            all_game_rows = self.driver.find_elements(By.CSS_SELECTOR, self.config.selectors["game_row"])
+            
+            # Find the index of our current game-row
+            current_index = -1
+            for i, row in enumerate(all_game_rows):
+                if game_row == row:
+                    current_index = i
+                    break
+            
+            if current_index >= 0:
+                # Look for the next two game-row elements that contain team data
+                for i in range(current_index + 1, len(all_game_rows)):
+                    next_row = all_game_rows[i]
+                    next_row_text = next_row.text.strip()
+                    
+                    # Check if this row contains team data (has odds but no time/date)
+                    if (any(odds_indicator in next_row_text for odds_indicator in ['+', '-', '½', 'o', 'u']) and
+                        not any(time_indicator in next_row_text for time_indicator in ['ET', 'PT', 'CT', 'MT']) and
+                        not any(day in next_row_text.lower() for day in ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])):
+                        
+                        team_rows.append(next_row)
+                        if len(team_rows) >= 2:
+                            break
+        except Exception as e:
+            self.logger.error(f"Error finding team rows for game row: {e}")
+        
+        return team_rows
+    
     def _find_team_rows_for_game(self, game_time_element) -> List:
-        """Find the team rows that belong to a specific game"""
+        """Find the team rows that belong to a specific game (legacy method)"""
         team_rows = []
         
         # Find the parent game-row element
@@ -485,8 +1211,46 @@ class BetEvo88Scraper(BaseScraper):
         
         return team_rows
     
+    def _extract_team_data_from_row(self, team_row) -> Dict[str, str]:
+        """Extract data for a single team from a game row (new structure)"""
+        team_data = {
+            'name': 'N/A',
+            'spread': 'N/A',
+            'moneyline': 'N/A',
+            'total': 'N/A'
+        }
+        
+        try:
+            team_row_text = team_row.text.strip()
+            lines = team_row_text.split('\n')
+            
+            # Extract team name (first line)
+            if lines:
+                team_data['name'] = lines[0].strip()
+            
+            # Extract spread, moneyline, and total from the text
+            for line in lines:
+                line = line.strip()
+                
+                # Look for spread (contains ½ and + or -)
+                if '½' in line and ('+' in line or '-' in line):
+                    team_data['spread'] = line
+                
+                # Look for moneyline (just + or - numbers, no ½)
+                elif ('+' in line or '-' in line) and '½' not in line and line.replace('+', '').replace('-', '').isdigit():
+                    team_data['moneyline'] = line
+                
+                # Look for total (o or u followed by number)
+                elif line.startswith('o') or line.startswith('u'):
+                    team_data['total'] = line
+            
+        except Exception as e:
+            self.logger.debug(f"Error extracting team data from row: {e}")
+        
+        return team_data
+    
     def _extract_team_data(self, team_row) -> Dict[str, str]:
-        """Extract data for a single team"""
+        """Extract data for a single team (legacy method)"""
         team_data = {
             'name': 'N/A',
             'spread': 'N/A',
