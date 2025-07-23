@@ -41,21 +41,35 @@ class BetBanksScraper(BaseScraper):
             if self.session_manager.load_selenium_session(self.driver):
                 self.logger.info("Using existing Selenium session")
                 self.logger.info(f"Current URL after loading session: {self.driver.current_url}")
+                self.logger.info(f"Session validation will navigate to: {self.config.odds_url}")
                 
-                # Test if session is still valid by navigating to classic domain
-                self.logger.info("Testing session validity by navigating to classic.betbanks.com")
-                self.driver.get("https://classic.betbanks.com")
+                # Test if session is still valid by navigating to the odds page
+                self.logger.info("Testing session validity by navigating to odds page")
+                self.driver.get(self.config.odds_url)
                 time.sleep(3)
                 current_url = self.driver.current_url.lower()
-                self.logger.info(f"After session test navigation, current URL: {self.driver.current_url}")
+                self.logger.info(f"After odds page navigation, current URL: {self.driver.current_url}")
                 
+                # Check if we're on a session end page or login page
                 if "login" in current_url or "sessionend" in current_url:
                     self.logger.warning("Existing session is expired, performing fresh login")
                     self.session_manager.clear_session()
                 else:
-                    self.logger.info("Existing session is valid")
-                    self.logger.info("=== LOGIN COMPLETED WITH EXISTING SESSION ===")
-                    return True
+                    # Additional check: look for CreateSports page elements to confirm we're on the right page
+                    try:
+                        # Look for the football dropdown or sport selection elements
+                        sport_elements = self.driver.find_elements("css selector", "[data-toggle='collapse'], div[id*='sport']")
+                        if sport_elements:
+                            self.logger.info("Existing session is valid and on CreateSports page")
+                            self.logger.info(f"Current URL after session validation: {self.driver.current_url}")
+                            self.logger.info("=== LOGIN COMPLETED WITH EXISTING SESSION ===")
+                            return True
+                        else:
+                            self.logger.warning("On CreateSports URL but no sport elements found - session may be expired")
+                            self.session_manager.clear_session()
+                    except Exception as e:
+                        self.logger.warning(f"Error checking CreateSports page elements: {e}")
+                        self.session_manager.clear_session()
             
             # Perform fresh Selenium login
             self.logger.info("=== PERFORMING FRESH SELENIUM LOGIN ===")
@@ -63,28 +77,14 @@ class BetBanksScraper(BaseScraper):
                 self.logger.info("Fresh Selenium login successful on www.betbanks.com")
                 self.logger.info(f"Current URL after fresh login: {self.driver.current_url}")
                 
-                # Transfer session to classic.betbanks.com
-                self.logger.info("Transferring session to classic.betbanks.com")
-                self.driver.get("https://classic.betbanks.com")
-                time.sleep(3)
-                self.logger.info(f"After session transfer, current URL: {self.driver.current_url}")
-                
-                # Check if session transferred successfully
-                current_url = self.driver.current_url.lower()
-                if "login" in current_url or "sessionend" in current_url:
-                    self.logger.error("Session transfer to classic domain failed")
-                    return False
+                # Save the successful session
+                if self.session_manager.save_selenium_session(self.driver):
+                    self.logger.info("Session saved successfully")
                 else:
-                    self.logger.info("Session successfully transferred to classic domain")
-                    
-                    # Save the successful session
-                    if self.session_manager.save_selenium_session(self.driver):
-                        self.logger.info("Session saved successfully")
-                    else:
-                        self.logger.warning("Failed to save session")
-                    
-                    self.logger.info("=== LOGIN COMPLETED SUCCESSFULLY ===")
-                    return True
+                    self.logger.warning("Failed to save session")
+                
+                self.logger.info("=== LOGIN COMPLETED SUCCESSFULLY ===")
+                return True
             else:
                 self.logger.error("Fresh Selenium login failed")
                 return False
@@ -101,91 +101,109 @@ class BetBanksScraper(BaseScraper):
             self.logger.info("=== STARTING NAVIGATION TO ODDS PAGE ===")
             self.logger.info(f"Current URL before navigation: {self.driver.current_url}")
             
-            # First, try to find navigation links on the current page
-            self.logger.info("Looking for navigation links to odds/sports")
-            
-            # Common navigation selectors
-            nav_selectors = [
-                "a[href*='sports']",
-                "a[href*='odds']", 
-                "a[href*='wager']",
-                "a[href*='bet']",
-                "a:contains('Sports')",
-                "a:contains('Odds')",
-                "a:contains('Wager')",
-                "a:contains('Bet')",
-                ".nav-link",
-                ".navbar-nav a"
-            ]
-            
-            nav_found = False
-            for selector in nav_selectors:
-                try:
-                    nav_links = self.driver.find_elements("css selector", selector)
-                    for link in nav_links:
-                        href = link.get_attribute("href")
-                        text = link.text.strip()
-                        if href and ("sports" in href.lower() or "odds" in href.lower() or "wager" in href.lower()):
-                            self.logger.info(f"Found navigation link: {text} -> {href}")
-                            self.logger.info(f"Clicking navigation link to: {href}")
-                            link.click()
-                            time.sleep(3)
-                            self.logger.info(f"After clicking navigation link, current URL: {self.driver.current_url}")
-                            nav_found = True
+            # Check if we're already on the odds page
+            current_url = self.driver.current_url.lower()
+            if "createsports" in current_url:
+                self.logger.info("Already on CreateSports page, proceeding with NFL selection")
+            else:
+                # First, try to find navigation links on the current page
+                self.logger.info("Looking for navigation links to odds/sports")
+                
+                # Common navigation selectors
+                nav_selectors = [
+                    "a[href*='sports']",
+                    "a[href*='odds']", 
+                    "a[href*='wager']",
+                    "a[href*='bet']",
+                    "a:contains('Sports')",
+                    "a:contains('Odds')",
+                    "a:contains('Wager')",
+                    "a:contains('Bet')",
+                    ".nav-link",
+                    ".navbar-nav a"
+                ]
+                
+                nav_found = False
+                for selector in nav_selectors:
+                    try:
+                        nav_links = self.driver.find_elements("css selector", selector)
+                        for link in nav_links:
+                            href = link.get_attribute("href")
+                            text = link.text.strip()
+                            if href and ("sports" in href.lower() or "odds" in href.lower() or "wager" in href.lower()):
+                                self.logger.info(f"Found navigation link: {text} -> {href}")
+                                self.logger.info(f"Clicking navigation link to: {href}")
+                                link.click()
+                                time.sleep(3)
+                                self.logger.info(f"After clicking navigation link, current URL: {self.driver.current_url}")
+                                nav_found = True
+                                break
+                        if nav_found:
                             break
-                    if nav_found:
-                        break
+                    except Exception as e:
+                        continue
+                
+                if not nav_found:
+                    self.logger.info("No navigation links found, trying direct URL")
+                    self.logger.info(f"Navigating directly to: {self.config.odds_url}")
+                    # Navigate to the odds URL
+                    self.driver.get(self.config.odds_url)
+                    time.sleep(5)
+                    self.logger.info(f"After direct navigation, current URL: {self.driver.current_url}")
+                
+                # Log current URL for debugging
+                current_url = self.driver.current_url
+                self.logger.info(f"Current URL after navigation: {current_url}")
+                
+                # Take a screenshot for debugging (works in headless mode too)
+                try:
+                    self.driver.save_screenshot("betbanks_navigation_debug.png")
+                    self.logger.info("Saved navigation debug screenshot")
                 except Exception as e:
-                    continue
-            
-            if not nav_found:
-                self.logger.info("No navigation links found, trying direct URL")
-                self.logger.info(f"Navigating directly to: {self.config.odds_url}")
-                # Navigate to the odds URL
-                self.driver.get(self.config.odds_url)
-                time.sleep(5)
-                self.logger.info(f"After direct navigation, current URL: {self.driver.current_url}")
-            
-            # Log current URL for debugging
-            current_url = self.driver.current_url
-            self.logger.info(f"Current URL after navigation: {current_url}")
-            
-            # Take a screenshot for debugging (works in headless mode too)
-            try:
-                self.driver.save_screenshot("betbanks_navigation_debug.png")
-                self.logger.info("Saved navigation debug screenshot")
-            except Exception as e:
-                self.logger.debug(f"Could not save screenshot: {e}")
+                    self.logger.debug(f"Could not save screenshot: {e}")
             
             # Check if we're on the CreateSports page where we need to select NFL
             current_url = self.driver.current_url.lower()
             if "createsports" in current_url:
-                self.logger.info("=== ON CREATESPORTS PAGE - PROCEEDING WITH NFL SELECTION ===")
-                
-                # DEBUG: Let's inspect the page structure to find the correct elements
-                self.logger.info("=== DEBUGGING PAGE STRUCTURE ===")
-                self._debug_page_structure()
+                # Additional check: verify we're actually on the functional CreateSports page
+                try:
+                    sport_elements = self.driver.find_elements("css selector", "[data-toggle='collapse'], div[id*='sport']")
+                    if sport_elements:
+                        self.logger.info("=== ON CREATESPORTS PAGE - PROCEEDING WITH NFL SELECTION ===")
+                    else:
+                        self.logger.warning("On CreateSports URL but no sport elements found - may be session end page")
+                        return False
+                except Exception as e:
+                    self.logger.warning(f"Error checking CreateSports page elements: {e}")
+                    return False
                 
                 # Step 1: Click the FOOTBALL dropdown menu button
                 self.logger.info("Step 1: Looking for FOOTBALL dropdown menu button")
                 self.logger.info("Looking for element: div[id='sport-1'] with data-toggle='collapse'")
                 
-                # Try multiple approaches to find the football dropdown
+                # Try the known working selector first, then fallback to broader searches
                 football_dropdown = None
-                dropdown_selectors = [
-                    "div[id='sport-1'][data-toggle='collapse']",
-                    "#sport-1",
-                    "div[id='sport-1']",
-                    "div[data-toggle='collapse'][data-target='#opt-1']",
-                    "div[aria-controls='opt-1']"
-                ]
                 
-                for selector in dropdown_selectors:
-                    self.logger.info(f"Trying selector: {selector}")
-                    football_dropdown = self._find_element_safe(selector, timeout=5)
-                    if football_dropdown:
-                        self.logger.info(f"Found football dropdown with selector: {selector}")
-                        break
+                # Priority 1: Known working selector
+                self.logger.info("Trying known working selector: div[id='sport-1'][data-toggle='collapse']")
+                football_dropdown = self._find_element_safe("div[id='sport-1'][data-toggle='collapse']", timeout=5)
+                if football_dropdown:
+                    self.logger.info("Found football dropdown with known working selector")
+                else:
+                    # Fallback: Try broader selectors
+                    dropdown_selectors = [
+                        "#sport-1",
+                        "div[id='sport-1']",
+                        "div[data-toggle='collapse'][data-target='#opt-1']",
+                        "div[aria-controls='opt-1']"
+                    ]
+                    
+                    for selector in dropdown_selectors:
+                        self.logger.info(f"Trying fallback selector: {selector}")
+                        football_dropdown = self._find_element_safe(selector, timeout=5)
+                        if football_dropdown:
+                            self.logger.info(f"Found football dropdown with fallback selector: {selector}")
+                            break
                 
                 if football_dropdown:
                     self.logger.info("Found FOOTBALL dropdown button, attempting to click it")
@@ -197,16 +215,16 @@ class BetBanksScraper(BaseScraper):
                         self.driver.execute_script("arguments[0].scrollIntoView(true);", football_dropdown)
                         time.sleep(1)
                         
-                        # Try regular click
-                        football_dropdown.click()
-                        self.logger.info("Successfully clicked football dropdown")
+                        # Try JavaScript click first (more reliable)
+                        self.driver.execute_script("arguments[0].click();", football_dropdown)
+                        self.logger.info("Successfully clicked football dropdown with JavaScript")
                     except Exception as e:
-                        self.logger.warning(f"Regular click failed: {e}, trying JavaScript click")
+                        self.logger.warning(f"JavaScript click failed: {e}, trying regular click")
                         try:
-                            self.driver.execute_script("arguments[0].click();", football_dropdown)
-                            self.logger.info("Successfully clicked football dropdown with JavaScript")
+                            football_dropdown.click()
+                            self.logger.info("Successfully clicked football dropdown with regular click")
                         except Exception as e2:
-                            self.logger.error(f"JavaScript click also failed: {e2}")
+                            self.logger.error(f"Regular click also failed: {e2}")
                             return False
                     
                     time.sleep(3)  # Wait longer for dropdown to expand
@@ -232,23 +250,30 @@ class BetBanksScraper(BaseScraper):
                 self.logger.info("Step 2: Looking for NFL checkbox")
                 self.logger.info("Looking for element: input[type='checkbox'][id='11'][name='lg_1']")
                 
-                # Try multiple approaches to find the NFL checkbox
+                # Try the known working selector first, then fallback to broader searches
                 nfl_checkbox = None
-                checkbox_selectors = [
-                    "input[type='checkbox'][id='11'][name='lg_1']",
-                    "#11",
-                    "input[id='11']",
-                    "input[type='checkbox'][id='11']",
-                    "input[name='lg_1']",
-                    "input[data-createsport='true'][data-position='1']"
-                ]
                 
-                for selector in checkbox_selectors:
-                    self.logger.info(f"Trying checkbox selector: {selector}")
-                    nfl_checkbox = self._find_element_safe(selector, timeout=5)
-                    if nfl_checkbox:
-                        self.logger.info(f"Found NFL checkbox with selector: {selector}")
-                        break
+                # Priority 1: Known working selector
+                self.logger.info("Trying known working selector: input[type='checkbox'][id='11'][name='lg_1']")
+                nfl_checkbox = self._find_element_safe("input[type='checkbox'][id='11'][name='lg_1']", timeout=5)
+                if nfl_checkbox:
+                    self.logger.info("Found NFL checkbox with known working selector")
+                else:
+                    # Fallback: Try broader selectors
+                    checkbox_selectors = [
+                        "#11",
+                        "input[id='11']",
+                        "input[type='checkbox'][id='11']",
+                        "input[name='lg_1']",
+                        "input[data-createsport='true'][data-position='1']"
+                    ]
+                    
+                    for selector in checkbox_selectors:
+                        self.logger.info(f"Trying fallback selector: {selector}")
+                        nfl_checkbox = self._find_element_safe(selector, timeout=5)
+                        if nfl_checkbox:
+                            self.logger.info(f"Found NFL checkbox with fallback selector: {selector}")
+                            break
                 
                 if nfl_checkbox:
                     self.logger.info(f"NFL checkbox found: {nfl_checkbox.get_attribute('outerHTML')}")
@@ -262,16 +287,16 @@ class BetBanksScraper(BaseScraper):
                             self.driver.execute_script("arguments[0].scrollIntoView(true);", nfl_checkbox)
                             time.sleep(1)
                             
-                            # Try regular click
-                            nfl_checkbox.click()
-                            self.logger.info("Successfully clicked NFL checkbox")
+                            # Try JavaScript click first (more reliable)
+                            self.driver.execute_script("arguments[0].click();", nfl_checkbox)
+                            self.logger.info("Successfully clicked NFL checkbox with JavaScript")
                         except Exception as e:
-                            self.logger.warning(f"Regular click failed: {e}, trying JavaScript click")
+                            self.logger.warning(f"JavaScript click failed: {e}, trying regular click")
                             try:
-                                self.driver.execute_script("arguments[0].click();", nfl_checkbox)
-                                self.logger.info("Successfully clicked NFL checkbox with JavaScript")
+                                nfl_checkbox.click()
+                                self.logger.info("Successfully clicked NFL checkbox with regular click")
                             except Exception as e2:
-                                self.logger.error(f"JavaScript click also failed: {e2}")
+                                self.logger.error(f"Regular click also failed: {e2}")
                                 return False
                         
                         time.sleep(2)
@@ -297,25 +322,32 @@ class BetBanksScraper(BaseScraper):
                 self.logger.info("Step 3: Looking for Continue button")
                 self.logger.info("Looking for element: input[name='ctl00$WagerContent$btn_Continue'][id='ctl00_WagerContent_btn_Continue']")
                 
-                # Try multiple approaches to find the Continue button
+                # Try the known working selector first, then fallback to broader searches
                 continue_button = None
-                continue_selectors = [
-                    "input[name='ctl00$WagerContent$btn_Continue'][id='ctl00_WagerContent_btn_Continue']",
-                    "input[name='ctl00$WagerContent$btn_Continue']",
-                    "#ctl00_WagerContent_btn_Continue",
-                    "input[id='ctl00_WagerContent_btn_Continue']",
-                    "input[type='submit'][value='Continue']",
-                    "input[data-btncontinue='true']",
-                    ".btn-continue",
-                    ".main_btn_continue"
-                ]
                 
-                for selector in continue_selectors:
-                    self.logger.info(f"Trying continue button selector: {selector}")
-                    continue_button = self._find_element_safe(selector, timeout=5)
-                    if continue_button:
-                        self.logger.info(f"Found Continue button with selector: {selector}")
-                        break
+                # Priority 1: Known working selector
+                self.logger.info("Trying known working selector: input[name='ctl00$WagerContent$btn_Continue'][id='ctl00_WagerContent_btn_Continue']")
+                continue_button = self._find_element_safe("input[name='ctl00$WagerContent$btn_Continue'][id='ctl00_WagerContent_btn_Continue']", timeout=5)
+                if continue_button:
+                    self.logger.info("Found Continue button with known working selector")
+                else:
+                    # Fallback: Try broader selectors
+                    continue_selectors = [
+                        "input[name='ctl00$WagerContent$btn_Continue']",
+                        "#ctl00_WagerContent_btn_Continue",
+                        "input[id='ctl00_WagerContent_btn_Continue']",
+                        "input[type='submit'][value='Continue']",
+                        "input[data-btncontinue='true']",
+                        ".btn-continue",
+                        ".main_btn_continue"
+                    ]
+                    
+                    for selector in continue_selectors:
+                        self.logger.info(f"Trying fallback selector: {selector}")
+                        continue_button = self._find_element_safe(selector, timeout=5)
+                        if continue_button:
+                            self.logger.info(f"Found Continue button with fallback selector: {selector}")
+                            break
                 
                 if continue_button:
                     self.logger.info(f"Continue button found: {continue_button.get_attribute('outerHTML')}")
@@ -336,16 +368,16 @@ class BetBanksScraper(BaseScraper):
                                 self.driver.execute_script("arguments[0].scrollIntoView(true);", continue_button)
                                 time.sleep(1)
                                 
-                                # Try regular click
-                                continue_button.click()
-                                self.logger.info("Successfully clicked Continue button")
+                                # Try JavaScript click first (more reliable)
+                                self.driver.execute_script("arguments[0].click();", continue_button)
+                                self.logger.info("Successfully clicked Continue button with JavaScript")
                             except Exception as e:
-                                self.logger.warning(f"Regular click failed: {e}, trying JavaScript click")
+                                self.logger.warning(f"JavaScript click failed: {e}, trying regular click")
                                 try:
-                                    self.driver.execute_script("arguments[0].click();", continue_button)
-                                    self.logger.info("Successfully clicked Continue button with JavaScript")
+                                    continue_button.click()
+                                    self.logger.info("Successfully clicked Continue button with regular click")
                                 except Exception as e2:
-                                    self.logger.error(f"JavaScript click also failed: {e2}")
+                                    self.logger.error(f"Regular click also failed: {e2}")
                                     return False
                             
                             time.sleep(5)

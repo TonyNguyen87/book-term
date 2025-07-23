@@ -1,24 +1,32 @@
 {
   "cookies": [
     {
+      "domain": ".classic.betbanks.com",
+      "httpOnly": false,
+      "name": "X-Mapping-gfjjhbhf",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": true,
+      "value": "4762F887B0214C9213FEED075CC4D92B"
+    },
+    {
+      "domain": ".classic.betbanks.com",
+      "httpOnly": true,
+      "name": "ASP.NET_SessionId",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": true,
+      "value": "2gnio0iodv54k32rb2kctbz4"
+    },
+    {
       "domain": ".betbanks.com",
-      "expiry": 1787792071,
+      "expiry": 1787795410,
       "httpOnly": false,
       "name": "_ga_7PFTFBDXRJ",
       "path": "/",
       "sameSite": "Lax",
       "secure": false,
-      "value": "GS2.1.s1753232068$o1$g1$t1753232071$j57$l0$h0"
-    },
-    {
-      "domain": ".betbanks.com",
-      "expiry": 1787792071,
-      "httpOnly": false,
-      "name": "_ga",
-      "path": "/",
-      "sameSite": "Lax",
-      "secure": false,
-      "value": "GA1.1.1795751474.1753232069"
+      "value": "GS2.1.s1753235277$o1$g1$t1753235410$j50$l0$h0"
     },
     {
       "domain": "classic.betbanks.com",
@@ -36,7 +44,16 @@
       "path": "/",
       "sameSite": "Lax",
       "secure": false,
-      "value": "ul3nyz45fswgkk45pql1ya45"
+      "value": "r3xnew45plppao45p5z0f0af"
+    },
+    {
+      "domain": ".classic.betbanks.com",
+      "httpOnly": false,
+      "name": "pl",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": true,
+      "value": ""
     },
     {
       "domain": "classic.betbanks.com",
@@ -46,10 +63,20 @@
       "sameSite": "Lax",
       "secure": false,
       "value": "5E761DB5EE08C9EEDF65F6192F401CA2"
+    },
+    {
+      "domain": ".betbanks.com",
+      "expiry": 1787795410,
+      "httpOnly": false,
+      "name": "_ga",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "value": "GA1.1.1187710172.1753235277"
     }
   ],
   "local_storage": {},
   "session_storage": {},
-  "timestamp": "2025-07-22T20:54:34.418107",
+  "timestamp": "2025-07-22T21:50:10.897680",
   "site_name": "betbanks"
 }

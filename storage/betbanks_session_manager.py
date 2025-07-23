@@ -362,8 +362,8 @@ class BetBanksSessionManager:
             with open(self.session_file, 'r') as f:
                 session_data = json.load(f)
             
-            # Navigate to the site first to set cookies
-            driver.get("https://classic.betbanks.com")
+            # Navigate to the odds page first to set cookies
+            driver.get("https://classic.betbanks.com/wager/CreateSports.aspx?WT=0")
             
             # Restore cookies
             for cookie in session_data.get('cookies', []):
