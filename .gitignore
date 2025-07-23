@@ -4,6 +4,22 @@
 # Session data and authentication files
 session_data.json
 cookies.pkl
+data/betbanks_session.json
+data/betbanks_cookies.pkl
+data/betevo88_session.json
+data/betevo88_cookies.pkl
+storage/*.json
+storage/*.pkl
+
+# Data files and directories
+data/
+*.csv
+*.json
+*.pkl
+betbanks_nfl_odds.csv
+betbanks_nfl_odds.json
+betbanks_odds_page.html
+nfl_odds.csv
 
 # Temporary files
 betevo_page_source.html
@@ -25,13 +41,4 @@ __pycache__/
 Thumbs.db
 
 # Logs
-*.log
-
-# Data files (scraped data that changes frequently)
-data/
-*.csv
-*.json
-betbanks_*.csv
-betbanks_*.json
-betevo88_*.csv
-betevo88_*.json 
+*.log 
