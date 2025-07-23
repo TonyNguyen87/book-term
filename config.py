@@ -53,7 +53,7 @@ class ScraperConfig:
                     "nfl_checkbox": "#SUB_Football_NFL - Week 1_0",
                     "continue_button": "#btn-continue, button:contains('CONTINUE')",
                     "game_row": ".game-row",
-                    "game_time": ".game-time",
+                    "game_time": ".game-row",  # Updated: game-time info is now in game-row elements
                     "team_row": ".team-row",
                     "team_name": ".team-info div",
                     "spread_cell": ".spread-cell .button-mobile",
