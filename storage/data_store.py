@@ -54,8 +54,10 @@ class DataStore:
             
             # Update with new data
             for odds in odds_list:
-                key = self._get_odds_key(odds)
-                existing_data[key] = odds
+                # Transform enhanced BetBanks format to CSV format
+                transformed_odds = self._transform_odds_format(odds)
+                key = self._get_odds_key(transformed_odds)
+                existing_data[key] = transformed_odds
             
             # Write back to CSV
             if existing_data:
@@ -240,6 +242,40 @@ class DataStore:
         team2 = odds.get('team2', '')
         source = odds.get('source', '')
         return f"{team1}_{team2}_{source}"
+    
+    def _transform_odds_format(self, odds: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform odds data from enhanced BetBanks format to CSV format.
+        
+        Args:
+            odds: Original odds data dictionary
+            
+        Returns:
+            Transformed odds data in CSV format
+        """
+        # Check if this is enhanced BetBanks format (has team1_odds/team2_odds)
+        if 'team1_odds' in odds and 'team2_odds' in odds:
+            team1_odds = odds.get('team1_odds', {})
+            team2_odds = odds.get('team2_odds', {})
+            
+            return {
+                'date': odds.get('date', ''),
+                'time': odds.get('time', ''),
+                'description': f"{odds.get('team1', '')} vs {odds.get('team2', '')}",
+                'team1': odds.get('team1', ''),
+                'team1_spread': team1_odds.get('odds_0', ''),  # First odds is spread
+                'team1_moneyline': team1_odds.get('odds_2', ''),  # Third odds is moneyline
+                'team1_total': team1_odds.get('odds_1', ''),  # Second odds is total
+                'team2': odds.get('team2', ''),
+                'team2_spread': team2_odds.get('odds_0', ''),  # First odds is spread
+                'team2_moneyline': team2_odds.get('odds_2', ''),  # Third odds is moneyline
+                'team2_total': team2_odds.get('odds_1', ''),  # Second odds is total
+                'source': odds.get('site', odds.get('source', '')),
+                'timestamp': odds.get('scraped_at', '')
+            }
+        else:
+            # Already in CSV format, return as is
+            return odds
     
     def get_stats(self, filename: Optional[str] = None) -> Dict[str, Any]:
         """

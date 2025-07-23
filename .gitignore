@@ -27,5 +27,11 @@ Thumbs.db
 # Logs
 *.log
 
-# CSV data (optional - remove if you want to track the data)
-# nfl_odds.csv 
+# Data files (scraped data that changes frequently)
+data/
+*.csv
+*.json
+betbanks_*.csv
+betbanks_*.json
+betevo88_*.csv
+betevo88_*.json 

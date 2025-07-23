@@ -614,30 +614,104 @@ class BetBanksScraper(BaseScraper):
         return True
     
     def extract_odds(self) -> List[Dict[str, Any]]:
-        """Extract odds data from the current page"""
+        """Extract odds data with enhanced date/time parsing"""
         try:
-            self.logger.info("=== STARTING ODDS EXTRACTION ===")
-            
-            odds_data = []
-            game_containers = self._find_elements_safe(self.config.selectors.get("game_container", "tr, .game-row, .event-row"))
-            
-            if not game_containers:
-                self.logger.warning("No game containers found")
-                return odds_data
-            
-            self.logger.info(f"Found {len(game_containers)} potential game containers")
-            
-            for container in game_containers:
+            self.logger.info("=== EXTRACTING ODDS DATA WITH DATE/TIME ===")
+
+            # Get page source and parse with BeautifulSoup
+            page_source = self.driver.page_source
+            soup = BeautifulSoup(page_source, 'html.parser')
+
+            # Find all table rows
+            rows = soup.find_all('tr')
+            self.logger.info(f"Found {len(rows)} table rows")
+
+            extracted_games = []
+            current_game = {}
+            current_date = None
+            current_time = None
+
+            for i, row in enumerate(rows):
                 try:
-                    game_data = self._extract_game_data(container)
-                    if game_data:
-                        odds_data.append(game_data)
+                    # Check for date headers (e.g., "NFL - Sep 04")
+                    date_header = row.find('h3', {'data-leaguename': 'true'})
+                    if date_header:
+                        header_text = date_header.get_text(strip=True)
+                        # Extract date from header like "NFL - Sep 04"
+                        date_match = re.search(r'(\w{3}\s+\d{2})', header_text)
+                        if date_match:
+                            current_date = date_match.group(1)
+                            self.logger.info(f"Found date header: {current_date}")
+                        continue
+
+                    # Check for mobile time rows (e.g., "Sep 04 - 8:23 PM")
+                    mobile_time_row = row.find('td', {'colspan': '5'})
+                    if mobile_time_row and 'mobile' in row.get('class', []):
+                        time_text = mobile_time_row.get_text(strip=True)
+                        # Extract time from mobile row like "Sep 04 - 8:23 PM"
+                        time_match = re.search(r'(\d{1,2}:\d{2}\s*[AP]M)', time_text)
+                        if time_match:
+                            current_time = time_match.group(1)
+                            self.logger.info(f"Found time: {current_time}")
+                        continue
+
+                    # Check if this is a game row (has team data)
+                    teams = []
+                    team_elements = row.select("span[data-search='true']")
+                    for element in team_elements:
+                        team_text = element.get_text(strip=True)
+                        if team_text and len(team_text) > 2:
+                            teams.append(team_text)
+
+                    if teams:
+                        self.logger.info(f"Row {i+1}: Found teams: {teams}")
+
+                        # Extract odds
+                        odds_data = {}
+                        odds_elements = row.select("td[data-play] span.ml")
+                        for j, element in enumerate(odds_elements):
+                            odds_text = element.get_text(strip=True)
+                            if odds_text:
+                                odds_data[f"odds_{j}"] = odds_text
+
+                        # Extract time from desktop view if not found in mobile
+                        if not current_time:
+                            time_elements = row.select("span.date")
+                            for element in time_elements:
+                                time_text = element.get_text(strip=True)
+                                if time_text and re.search(r'\d{1,2}:\d{2}\s*[AP]M', time_text):
+                                    current_time = time_text.strip()
+                                    break
+
+                        if len(teams) == 1:
+                            # First team of the game
+                            if not current_game:
+                                current_game = {
+                                    "site": self.config.name,
+                                    "date": current_date,
+                                    "time": current_time,
+                                    "team1": teams[0],
+                                    "team1_odds": odds_data,
+                                    "scraped_at": datetime.now().isoformat(),
+                                    "row_index": i
+                                }
+                                self.logger.info(f"  Started game with {teams[0]} at {current_time}")
+                            else:
+                                # Second team of the game
+                                current_game["team2"] = teams[0]
+                                current_game["team2_odds"] = odds_data
+
+                                # Complete the game
+                                extracted_games.append(current_game)
+                                self.logger.info(f"  Completed game: {current_game['team1']} vs {current_game['team2']} on {current_game['date']} at {current_game['time']}")
+                                current_game = {}
+
                 except Exception as e:
-                    self.logger.debug(f"Error extracting game data: {e}")
+                    self.logger.debug(f"Error processing row {i}: {e}")
                     continue
-            
-            self.logger.info(f"Successfully extracted {len(odds_data)} games")
-            return odds_data
+
+            self.logger.info(f"Successfully extracted {len(extracted_games)} games with date/time")
+            return extracted_games
             
         except Exception as e:
             self.logger.error(f"Odds extraction error: {e}")
