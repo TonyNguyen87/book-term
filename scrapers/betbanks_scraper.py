@@ -13,10 +13,13 @@ import time
 import re
 import requests
 from bs4 import BeautifulSoup, Tag
+import os
+import json
+import pickle
 
 from core.base_scraper import BaseScraper
 from utils.logger import get_logger
-from storage.betbanks_session_manager import BetBanksSessionManager
+from storage.session_manager import SessionManager
 
 
 class BetBanksScraper(BaseScraper):
@@ -27,24 +30,23 @@ class BetBanksScraper(BaseScraper):
     def __init__(self, site_config, driver):
         super().__init__(site_config, driver)
         self.logger = get_logger(f"scraper.{site_config.name}")
-        self.session_manager = BetBanksSessionManager("data")
+        self.session_manager = SessionManager(site_config.name, "data")
     
     def login(self, username: str, password: str) -> bool:
         """
-        Log in to betbanks.com using session management
+        Log in to betbanks.com using simplified session management
         """
         try:
             self.logger.info("=== STARTING LOGIN PROCESS ===")
             self.logger.info(f"Current URL before login: {self.driver.current_url}")
             
-            # Try to load existing Selenium session first
-            if self.session_manager.load_selenium_session(self.driver):
-                self.logger.info("Using existing Selenium session")
+            # Try to load existing session first with domain normalization
+            if self._load_session_with_domain_normalization():
+                self.logger.info("Using existing session with domain normalization")
                 self.logger.info(f"Current URL after loading session: {self.driver.current_url}")
-                self.logger.info(f"Session validation will navigate to: {self.config.odds_url}")
                 
-                # Test if session is still valid by navigating to the odds page
-                self.logger.info("Testing session validity by navigating to odds page")
+                # Test if session is still valid by checking if we can access the odds page
+                self.logger.info("Testing session validity")
                 self.driver.get(self.config.odds_url)
                 time.sleep(3)
                 current_url = self.driver.current_url.lower()
@@ -73,13 +75,13 @@ class BetBanksScraper(BaseScraper):
             
             # Perform fresh Selenium login
             self.logger.info("=== PERFORMING FRESH SELENIUM LOGIN ===")
-            if self.session_manager.login_with_selenium(username, password, self.driver):
+            if self._perform_selenium_login(username, password):
                 self.logger.info("Fresh Selenium login successful on www.betbanks.com")
                 self.logger.info(f"Current URL after fresh login: {self.driver.current_url}")
                 
-                # Save the successful session
-                if self.session_manager.save_selenium_session(self.driver):
-                    self.logger.info("Session saved successfully")
+                # Save the successful session with domain normalization
+                if self._save_session_with_domain_normalization():
+                    self.logger.info("Session saved successfully with domain normalization")
                 else:
                     self.logger.warning("Failed to save session")
                 
@@ -91,6 +93,278 @@ class BetBanksScraper(BaseScraper):
                 
         except Exception as e:
             self.logger.error(f"Login error: {e}")
+            return False
+    
+    def _perform_selenium_login(self, username: str, password: str) -> bool:
+        """
+        Perform Selenium login to BetBanks
+        """
+        try:
+            self.logger.info("Attempting login to BetBanks using Selenium")
+            
+            # Navigate to login page
+            self.driver.get("https://www.betbanks.com")
+            
+            # Wait for page to load
+            time.sleep(3)
+            
+            # Find and fill username field using known selector
+            username_field = self.driver.find_element("css selector", "input[name='account']")
+            username_field.clear()
+            username_field.send_keys(username)
+            
+            # Find and fill password field using known selector
+            password_field = self.driver.find_element("css selector", "input[name='password']")
+            password_field.clear()
+            password_field.send_keys(password)
+            
+            # Find and fill IdBook field if it exists
+            try:
+                idbook_field = self.driver.find_element("css selector", "input[name='IdBook']")
+                idbook_field.clear()
+                idbook_field.send_keys("173,187")
+            except:
+                self.logger.debug("IdBook field not found, skipping")
+            
+            # Find and click the Login button using known selector
+            login_button = self.driver.find_element("css selector", "button.btn.btn-success.d-block")
+            login_button.click()
+            
+            # Wait for redirect
+            time.sleep(3)
+            
+            # Check if login was successful
+            current_url = self.driver.current_url.lower()
+            if "login" not in current_url and "err=" not in current_url:
+                self.logger.info("Selenium login successful")
+                return True
+            else:
+                self.logger.error(f"Selenium login failed - URL: {self.driver.current_url}")
+                return False
+                
+        except Exception as e:
+            self.logger.error(f"Selenium login error: {e}")
+            return False
+    
+    def _deduplicate_cookies(self, cookies: list) -> list:
+        """
+        Remove duplicate cookies, keeping the most recent/valid ones.
+        
+        Args:
+            cookies: List of cookie dictionaries
+            
+        Returns:
+            List of deduplicated cookies
+        """
+        # Group cookies by name and domain
+        cookie_groups = {}
+        
+        for cookie in cookies:
+            name = cookie.get('name', '')
+            domain = cookie.get('domain', '')
+            key = f"{name}:{domain}"
+            
+            if key not in cookie_groups:
+                cookie_groups[key] = []
+            cookie_groups[key].append(cookie)
+        
+        # For each group, select the best cookie
+        deduplicated_cookies = []
+        
+        for key, cookie_list in cookie_groups.items():
+            if len(cookie_list) == 1:
+                # Only one cookie, use it
+                deduplicated_cookies.append(cookie_list[0])
+            else:
+                # Multiple cookies, select the best one
+                best_cookie = self._select_best_cookie(cookie_list)
+                deduplicated_cookies.append(best_cookie)
+                self.logger.debug(f"Deduplicated {len(cookie_list)} cookies for {key}, selected: {best_cookie.get('value', '')[:10]}...")
+        
+        return deduplicated_cookies
+    
+    def _select_best_cookie(self, cookie_list: list) -> dict:
+        """
+        Select the best cookie from a list of cookies with the same name.
+        
+        Args:
+            cookie_list: List of cookies with the same name
+            
+        Returns:
+            The best cookie to use
+        """
+        if not cookie_list:
+            return {}
+        
+        # For ASP.NET_SessionId, prefer the last one in the list (most recent)
+        if cookie_list[0].get('name') == 'ASP.NET_SessionId':
+            # Return the last cookie in the list (most recent)
+            return cookie_list[-1]
+        
+        # For X-Mapping cookies, prefer the last one in the list (most recent)
+        elif cookie_list[0].get('name') == 'X-Mapping-gfjjhbhf':
+            # Return the last cookie in the list (most recent)
+            return cookie_list[-1]
+        
+        # For other cookies, prefer the one with expiry date (more recent)
+        else:
+            # Sort by expiry date (higher = more recent)
+            sorted_cookies = sorted(cookie_list, key=lambda x: x.get('expiry', 0), reverse=True)
+            return sorted_cookies[0]
+    
+    def _normalize_cookie_domains(self, cookies: list) -> list:
+        """
+        Normalize cookie domains to ensure they're set for the correct BetBanks domain.
+        
+        Args:
+            cookies: List of cookie dictionaries
+            
+        Returns:
+            List of cookies with normalized domains
+        """
+        # First, deduplicate cookies
+        deduplicated_cookies = self._deduplicate_cookies(cookies)
+        
+        normalized_cookies = []
+        
+        for cookie in deduplicated_cookies:
+            # Create a copy of the cookie
+            normalized_cookie = cookie.copy()
+            
+            # Define the correct domain for BetBanks
+            correct_domain = "classic.betbanks.com"
+            
+            # Normalize domain based on cookie type
+            if cookie.get('name') in ['_ga', '_ga_7PFTFBDXRJ']:
+                # Google Analytics cookies should stay on .betbanks.com
+                normalized_cookie['domain'] = '.betbanks.com'
+                normalized_cookie['path'] = '/'
+            elif cookie.get('name') in ['ASP.NET_SessionId', 'pl', 'X-Mapping-gfjjhbhf']:
+                # Session and application cookies should be on classic.betbanks.com
+                # Set path to the specific odds page for better session targeting
+                normalized_cookie['domain'] = correct_domain
+                normalized_cookie['path'] = '/wager/CreateSports.aspx?WT=0'
+            else:
+                # Default to classic.betbanks.com for unknown cookies
+                normalized_cookie['domain'] = correct_domain
+                normalized_cookie['path'] = '/wager/CreateSports.aspx?WT=0'
+            
+            # Ensure secure flag is set for HTTPS
+            normalized_cookie['secure'] = True
+            
+            # Ensure sameSite is set
+            if 'sameSite' not in normalized_cookie:
+                normalized_cookie['sameSite'] = 'Lax'
+            
+            normalized_cookies.append(normalized_cookie)
+            
+            # Print full URL for the normalized cookie
+            protocol = "https://"
+            full_url = f"{protocol}{normalized_cookie['domain']}{normalized_cookie['path']}"
+            self.logger.info(f"Normalized cookie {cookie.get('name')}: domain={normalized_cookie['domain']}, path={normalized_cookie['path']}, full_url={full_url}, value={cookie.get('value', '')[:10]}...")
+        
+        return normalized_cookies
+    
+    def _load_session_with_domain_normalization(self) -> bool:
+        """
+        Load session with domain normalization for BetBanks cookies.
+        
+        Returns:
+            True if session loaded successfully, False otherwise
+        """
+        try:
+            if not self.session_manager.session_exists():
+                self.logger.debug("No session file exists")
+                return False
+            
+            # Load session data
+            session_file = os.path.join("data", f"{self.config.name}_session.json")
+            with open(session_file, 'r') as f:
+                session_data = json.load(f)
+            
+            # Navigate to the correct domain first
+            target_url = "https://classic.betbanks.com/wager/CreateSports.aspx?WT=0"
+            self.logger.info(f"Navigating to target URL for session loading: {target_url}")
+            self.driver.get(target_url)
+            time.sleep(2)
+            
+            # Normalize cookies
+            cookies = session_data.get('cookies', [])
+            normalized_cookies = self._normalize_cookie_domains(cookies)
+            
+            # Restore normalized cookies
+            cookies_added = 0
+            for cookie in normalized_cookies:
+                try:
+                    self.driver.add_cookie(cookie)
+                    cookies_added += 1
+                    full_cookie_url = f"https://{cookie.get('domain')}{cookie.get('path', '/')}"
+                    self.logger.info(f"Added cookie: {cookie.get('name')} for domain {cookie.get('domain')}, path {cookie.get('path', '/')}, full_url={full_cookie_url}")
+                except Exception as e:
+                    self.logger.debug(f"Error adding cookie {cookie.get('name')}: {e}")
+                    continue
+            
+            # Restore local storage
+            for key, value in session_data.get('local_storage', {}).items():
+                try:
+                    self.driver.execute_script(f"window.localStorage.setItem('{key}', '{value}');")
+                except Exception as e:
+                    self.logger.debug(f"Error setting local storage {key}: {e}")
+                    continue
+            
+            # Restore session storage
+            for key, value in session_data.get('session_storage', {}).items():
+                try:
+                    self.driver.execute_script(f"window.sessionStorage.setItem('{key}', '{value}');")
+                except Exception as e:
+                    self.logger.debug(f"Error setting session storage {key}: {e}")
+                    continue
+            
+            self.logger.info(f"Loaded session with {cookies_added} normalized cookies")
+            return True
+            
+        except Exception as e:
+            self.logger.error(f"Error loading session with domain normalization: {e}")
+            return False
+    
+    def _save_session_with_domain_normalization(self) -> bool:
+        """
+        Save session with domain normalization for BetBanks cookies.
+        
+        Returns:
+            True if session saved successfully, False otherwise
+        """
+        try:
+            # Get current cookies
+            cookies = self.driver.get_cookies()
+            
+            # Normalize cookies before saving
+            normalized_cookies = self._normalize_cookie_domains(cookies)
+            
+            # Create session data
+            session_data = {
+                'cookies': normalized_cookies,
+                'local_storage': self.driver.execute_script("return Object.assign({}, window.localStorage);"),
+                'session_storage': self.driver.execute_script("return Object.assign({}, window.sessionStorage);"),
+                'timestamp': datetime.now().isoformat(),
+                'site_name': self.config.name
+            }
+            
+            # Save session data
+            session_file = os.path.join("data", f"{self.config.name}_session.json")
+            with open(session_file, 'w') as f:
+                json.dump(session_data, f, indent=2)
+            
+            # Save cookies separately for compatibility
+            cookies_file = os.path.join("data", f"{self.config.name}_cookies.pkl")
+            with open(cookies_file, 'wb') as f:
+                pickle.dump(normalized_cookies, f)
+            
+            self.logger.info(f"Saved session with {len(normalized_cookies)} normalized cookies")
+            return True
+            
+        except Exception as e:
+            self.logger.error(f"Error saving session with domain normalization: {e}")
             return False
     
     def navigate_to_odds(self) -> bool:

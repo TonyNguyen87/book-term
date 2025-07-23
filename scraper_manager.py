@@ -128,23 +128,31 @@ class ScraperManager:
             try:
                 driver = self._create_driver()
                 scraper = scraper_class(site_config, driver)
-                session_manager = self.session_managers[site_name]
                 
-                # Try to load existing session
-                session_loaded = session_manager.load_session(driver)
-                
-                # Check if session is still valid
-                if session_loaded and scraper.is_authenticated():
-                    self.logger.info(f"Using existing session for {site_name}")
+                # Let BetBanks handle its own optimized session management
+                if site_name == "betbanks":
+                    self.logger.info(f"Using BetBanks optimized session management")
+                    # Perform scraping (BetBanks handles session management internally)
+                    odds_data = scraper.scrape(username, password)
                 else:
-                    self.logger.info(f"Performing fresh login for {site_name}")
-                
-                # Perform scraping
-                odds_data = scraper.scrape(username, password)
-                
-                # Save session if login was successful
-                if odds_data or scraper.is_authenticated():
-                    session_manager.save_session(driver)
+                    # Use generic session management for other sites
+                    session_manager = self.session_managers[site_name]
+                    
+                    # Try to load existing session
+                    session_loaded = session_manager.load_session(driver)
+                    
+                    # Check if session is still valid
+                    if session_loaded and scraper.is_authenticated():
+                        self.logger.info(f"Using existing session for {site_name}")
+                    else:
+                        self.logger.info(f"Performing fresh login for {site_name}")
+                    
+                    # Perform scraping
+                    odds_data = scraper.scrape(username, password)
+                    
+                    # Save session if login was successful
+                    if odds_data or scraper.is_authenticated():
+                        session_manager.save_session(driver)
                 
                 return odds_data
                 
