@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 from core.base_scraper import BaseScraper
 from utils.logger import get_logger
+from utils.data_formatter import DataFormatter
 from storage.session_manager import SessionManager
 
 
@@ -710,8 +711,14 @@ class BetBanksScraper(BaseScraper):
                     self.logger.debug(f"Error processing row {i}: {e}")
                     continue
 
-            self.logger.info(f"Successfully extracted {len(extracted_games)} games with date/time")
-            return extracted_games
+            # Format all extracted games to standard format
+            formatted_games = []
+            for game in extracted_games:
+                formatted_game = DataFormatter.format_odds_data(game, self.config.name)
+                formatted_games.append(formatted_game)
+            
+            self.logger.info(f"Successfully extracted and formatted {len(formatted_games)} games")
+            return formatted_games
             
         except Exception as e:
             self.logger.error(f"Odds extraction error: {e}")

@@ -12,6 +12,7 @@ import time
 
 from core.base_scraper import BaseScraper
 from utils.logger import get_logger
+from utils.data_formatter import DataFormatter
 
 
 class BetEvo88Scraper(BaseScraper):
@@ -308,8 +309,14 @@ class BetEvo88Scraper(BaseScraper):
             # Use bulk extraction method
             odds_data = self._extract_odds_bulk()
             
-            self.logger.info(f"Successfully extracted {len(odds_data)} games")
-            return odds_data
+            # Format all extracted games to standard format
+            formatted_games = []
+            for game in odds_data:
+                formatted_game = DataFormatter.format_odds_data(game, self.config.name)
+                formatted_games.append(formatted_game)
+            
+            self.logger.info(f"Successfully extracted and formatted {len(formatted_games)} games")
+            return formatted_games
             
         except Exception as e:
             self.logger.error(f"Error extracting odds: {e}")
