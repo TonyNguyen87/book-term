@@ -46,11 +46,11 @@ class BetBanksScraper(BaseScraper):
                 self.logger.info(f"Current URL after loading session: {self.driver.current_url}")
                 
                 # Test if session is still valid by checking if we can access the odds page
-                self.logger.info("Testing session validity")
-                self.driver.get(self.config.odds_url)
-                time.sleep(3)
-                current_url = self.driver.current_url.lower()
-                self.logger.info(f"After odds page navigation, current URL: {self.driver.current_url}")
+                # self.logger.info("Testing session validity")
+                # self.driver.get(self.config.odds_url)
+                # time.sleep(3)
+                # current_url = self.driver.current_url.lower()
+                # self.logger.info(f"After odds page navigation, current URL: {self.driver.current_url}")
                 
                 # Check if we're on a session end page or login page
                 if "login" in current_url or "sessionend" in current_url:
@@ -243,11 +243,11 @@ class BetBanksScraper(BaseScraper):
                 # Session and application cookies should be on classic.betbanks.com
                 # Set path to the specific odds page for better session targeting
                 normalized_cookie['domain'] = correct_domain
-                normalized_cookie['path'] = '/wager/CreateSports.aspx?WT=0'
+                normalized_cookie['path'] = '/wager/CreateSports.aspx'
             else:
                 # Default to classic.betbanks.com for unknown cookies
                 normalized_cookie['domain'] = correct_domain
-                normalized_cookie['path'] = '/wager/CreateSports.aspx?WT=0'
+                normalized_cookie['path'] = '/wager/CreateSports.aspx'
             
             # Ensure secure flag is set for HTTPS
             normalized_cookie['secure'] = True

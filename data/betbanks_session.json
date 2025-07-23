@@ -2,13 +2,13 @@
   "cookies": [
     {
       "domain": ".betbanks.com",
-      "expiry": 1787798783,
+      "expiry": 1787799891,
       "httpOnly": false,
       "name": "_ga_7PFTFBDXRJ",
       "path": "/",
       "sameSite": "Lax",
       "secure": true,
-      "value": "GS2.1.s1753238671$o1$g1$t1753238783$j52$l0$h0"
+      "value": "GS2.1.s1753238671$o1$g1$t1753239891$j42$l0$h0"
     },
     {
       "domain": "classic.betbanks.com",
@@ -21,7 +21,7 @@
     },
     {
       "domain": ".betbanks.com",
-      "expiry": 1787798783,
+      "expiry": 1787799891,
       "httpOnly": false,
       "name": "_ga",
       "path": "/",
@@ -36,7 +36,7 @@
       "path": "/wager/CreateSports.aspx?WT=0",
       "sameSite": "Lax",
       "secure": true,
-      "value": "aphbkz55scqmwk3qnzoia3f3"
+      "value": "cspgog55ldwton45oqm102mn"
     },
     {
       "domain": "classic.betbanks.com",
@@ -45,11 +45,11 @@
       "path": "/wager/CreateSports.aspx?WT=0",
       "sameSite": "Lax",
       "secure": true,
-      "value": "4762F887B0214C9213FEED075CC4D92B"
+      "value": "5E761DB5EE08C9EEDF65F6192F401CA2"
     }
   ],
   "local_storage": {},
   "session_storage": {},
-  "timestamp": "2025-07-22T22:46:25.162910",
+  "timestamp": "2025-07-22T23:04:54.284969",
   "site_name": "betbanks"
 }

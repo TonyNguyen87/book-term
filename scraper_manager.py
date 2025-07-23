@@ -11,7 +11,7 @@ from selenium.webdriver.chrome.options import Options
 from config import config
 from core.base_scraper import BaseScraper
 from scrapers.betevo88_scraper import BetEvo88Scraper
-from scrapers.betbanks_scraper import BetBanksScraper
+from scrapers.betbanks_scraper_optimized import BetBanksScraper
 from storage.session_manager import SessionManager
 from storage.data_store import DataStore
 from utils.logger import get_logger
