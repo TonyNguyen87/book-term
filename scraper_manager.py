@@ -15,6 +15,7 @@ from scrapers.betbanks_scraper import BetBanksScraper
 from storage.session_manager import SessionManager
 from storage.data_store import DataStore
 from utils.logger import get_logger
+from utils.login_manager import LoginManager
 
 
 class ScraperManager:
@@ -26,6 +27,7 @@ class ScraperManager:
         self.data_store = DataStore(config.output_dir)
         self.scrapers = {}
         self.session_managers = {}
+        self.login_managers = {}
         
         # Initialize scrapers for enabled sites
         self._initialize_scrapers()
@@ -37,60 +39,60 @@ class ScraperManager:
         for site_name, site_config in enabled_sites.items():
             self.logger.info(f"Initializing scraper for {site_name}")
             self.session_managers[site_name] = SessionManager(site_name, config.output_dir)
+            self.login_managers[site_name] = LoginManager(site_name, config.output_dir)
             
             # Note: We don't create the scraper instance here because it needs a driver
             # We'll create it when we actually run the scraper
     
     def _create_driver(self) -> webdriver.Chrome:
         """Create and configure a Chrome WebDriver instance."""
-        chrome_options = Options()
-        
-        if config.headless:
-            chrome_options.add_argument("--headless")
-        
-        chrome_options.add_argument("--no-sandbox")
-        chrome_options.add_argument("--disable-dev-shm-usage")
-        chrome_options.add_argument("--disable-gpu")
-        chrome_options.add_argument("--window-size=1920,1080")
-        chrome_options.add_argument("--start-maximized")
-        chrome_options.add_argument(f"--user-agent={config.user_agent}")
-        chrome_options.add_argument("--disable-blink-features=AutomationControlled")
-        chrome_options.add_argument("--disable-web-security")
-        chrome_options.add_argument("--allow-running-insecure-content")
-        chrome_options.add_argument("--disable-features=VizDisplayCompositor")
-        chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
-        chrome_options.add_experimental_option('useAutomationExtension', False)
-        chrome_options.add_experimental_option("prefs", {
-            "profile.default_content_setting_values.notifications": 2,
-            "profile.default_content_settings.popups": 0,
-            "profile.managed_default_content_settings.images": 2
-        })
-        
-        try:
-            driver = webdriver.Chrome(options=chrome_options)
+        # Use the first login manager to create driver (they all use the same config)
+        if self.login_managers:
+            first_manager = next(iter(self.login_managers.values()))
+            return first_manager.create_driver()
+        else:
+            # Fallback to original implementation if no login managers
+            chrome_options = Options()
             
-            # Set page load timeout
-            driver.set_page_load_timeout(30)
-            driver.implicitly_wait(10)
+            if config.headless:
+                chrome_options.add_argument("--headless")
             
-            # Execute script to remove webdriver property
-            driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
-            driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
-            driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']})")
+            chrome_options.add_argument("--no-sandbox")
+            chrome_options.add_argument("--disable-dev-shm-usage")
+            chrome_options.add_argument("--disable-gpu")
+            chrome_options.add_argument("--window-size=1920,1080")
+            chrome_options.add_argument("--start-maximized")
+            chrome_options.add_argument(f"--user-agent={config.user_agent}")
+            chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+            chrome_options.add_argument("--disable-web-security")
+            chrome_options.add_argument("--allow-running-insecure-content")
+            chrome_options.add_argument("--disable-features=VizDisplayCompositor")
+            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            chrome_options.add_experimental_option('useAutomationExtension', False)
+            chrome_options.add_experimental_option("prefs", {
+                "profile.default_content_setting_values.notifications": 2,
+                "profile.default_content_settings.popups": 0,
+                "profile.managed_default_content_settings.images": 2
+            })
             
-            return driver
-        except Exception as e:
-            self.logger.error(f"Failed to create Chrome driver: {e}")
-            raise
+            try:
+                driver = webdriver.Chrome(options=chrome_options)
+                
+                # Set page load timeout
+                driver.set_page_load_timeout(30)
+                driver.implicitly_wait(10)
+                
+                # Execute script to remove webdriver property
+                driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+                driver.execute_script("Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]})")
+                driver.execute_script("Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']})")
+                
+                return driver
+            except Exception as e:
+                self.logger.error(f"Failed to create Chrome driver: {e}")
+                raise
     
-    def _get_scraper_class(self, site_name: str) -> Optional[type]:
-        """Get the scraper class for a given site."""
-        scraper_classes = {
-            'betevo88': BetEvo88Scraper,
-            'betbanks': BetBanksScraper,
-        }
-        
-        return scraper_classes.get(site_name)
+
     
     def scrape_site(self, site_name: str) -> List[Dict[str, Any]]:
         """
@@ -105,66 +107,20 @@ class ScraperManager:
         try:
             self.logger.info(f"Starting scrape for {site_name}")
             
-            # Get site configuration
-            site_config = config.get_site_config(site_name)
-            if not site_config:
-                self.logger.error(f"No configuration found for site: {site_name}")
+            # Use the new LoginManager for unified login and session management
+            login_manager = self.login_managers.get(site_name)
+            if not login_manager:
+                self.logger.error(f"No login manager found for site: {site_name}")
                 return []
             
             # Get credentials
-            username, password = config.get_credentials(site_name)
+            username, password = login_manager.get_credentials()
             if not username or not password:
                 self.logger.error(f"No credentials found for site: {site_name}")
                 return []
             
-            # Get scraper class
-            scraper_class = self._get_scraper_class(site_name)
-            if not scraper_class:
-                self.logger.error(f"No scraper implementation found for site: {site_name}")
-                return []
-            
-            # Create driver and scraper
-            driver = None
-            try:
-                driver = self._create_driver()
-                scraper = scraper_class(site_config, driver)
-                
-                # Let BetBanks handle its own optimized session management
-                if site_name == "betbanks":
-                    self.logger.info(f"Using BetBanks optimized session management")
-                    # Perform scraping (BetBanks handles session management internally)
-                    odds_data = scraper.scrape(username, password)
-                else:
-                    # Use generic session management for other sites
-                    session_manager = self.session_managers[site_name]
-                    
-                    # Try to load existing session
-                    session_loaded = session_manager.load_session(driver)
-                    
-                    # Check if session is still valid
-                    if session_loaded and scraper.is_authenticated():
-                        self.logger.info(f"Using existing session for {site_name}")
-                    else:
-                        self.logger.info(f"Performing fresh login for {site_name}")
-                    
-                    # Perform scraping
-                    odds_data = scraper.scrape(username, password)
-                    
-                    # Save session if login was successful
-                    if odds_data or scraper.is_authenticated():
-                        session_manager.save_session(driver)
-                
-                return odds_data
-                
-            except Exception as e:
-                self.logger.error(f"Error during scraping {site_name}: {e}")
-                return []
-            finally:
-                if driver:
-                    try:
-                        driver.quit()
-                    except Exception as e:
-                        self.logger.debug(f"Error closing driver: {e}")
+            # Use LoginManager's scrape_with_login method
+            return login_manager.scrape_with_login(username, password)
                 
         except Exception as e:
             self.logger.error(f"Error scraping {site_name}: {e}")
@@ -280,16 +236,16 @@ class ScraperManager:
         """
         try:
             if site_name:
-                if site_name in self.session_managers:
-                    return self.session_managers[site_name].clear_session()
+                if site_name in self.login_managers:
+                    return self.login_managers[site_name].clear_session()
                 else:
-                    self.logger.error(f"No session manager found for {site_name}")
+                    self.logger.error(f"No login manager found for {site_name}")
                     return False
             else:
                 # Clear all sessions
                 success = True
-                for name, session_manager in self.session_managers.items():
-                    if not session_manager.clear_session():
+                for name, login_manager in self.login_managers.items():
+                    if not login_manager.clear_session():
                         success = False
                 return success
                 

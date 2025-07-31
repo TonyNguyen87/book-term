@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Test script for BetBanks session management
+Test script for session management using the new LoginManager
 """
 
 import os
 from dotenv import load_dotenv
-from storage.betbanks_session_manager import BetBanksSessionManager
+from utils.login_manager import LoginManager
 
 def test_session_management():
-    """Test the session management functionality"""
-    print("Testing BetBanks session management...")
+    """Test the session management functionality using LoginManager"""
+    print("Testing session management with LoginManager...")
     
     # Load environment variables
     load_dotenv()
@@ -24,60 +24,50 @@ def test_session_management():
         print("Credentials not found!")
         return False
     
-    # Create session manager
-    session_manager = BetBanksSessionManager("data")
+    # Create login manager
+    login_manager = LoginManager("betbanks", "data")
     
     # Test 1: Check if session exists
     print("\nTest 1: Checking if session exists...")
-    if session_manager.session_exists():
-        age = session_manager.get_session_age()
+    if login_manager.session_exists():
+        age = login_manager.get_session_age()
         print(f"Session exists, age: {age} minutes")
     else:
         print("No existing session found")
     
     # Test 2: Clear any existing session
     print("\nTest 2: Clearing existing session...")
-    session_manager.clear_session()
+    login_manager.clear_session()
     print("Session cleared")
     
     # Test 3: Perform fresh login
     print("\nTest 3: Performing fresh login...")
-    session = session_manager.login_with_requests(username, password)
-    if session:
+    success = login_manager.test_login(username, password, headless=True)
+    if success:
         print("Fresh login successful!")
         
-        # Test 4: Save session
-        print("\nTest 4: Saving session...")
-        if session_manager.save_requests_session(session):
-            print("Session saved successfully!")
+        # Test 4: Check if session was created
+        print("\nTest 4: Checking if session was created...")
+        if login_manager.session_exists():
+            print("Session created successfully!")
         else:
-            print("Failed to save session")
+            print("No session was created")
             return False
         
-        # Test 5: Load session
-        print("\nTest 5: Loading saved session...")
-        loaded_session = session_manager.load_requests_session()
-        if loaded_session:
-            print("Session loaded successfully!")
-            
-            # Test 6: Test session validity
-            print("\nTest 6: Testing session validity...")
-            try:
-                test_resp = loaded_session.get("https://classic.betbanks.com/wager/CreateSports.aspx?WT=0", timeout=10)
-                if test_resp.ok and "login" not in test_resp.url.lower():
-                    print("Session is still valid!")
-                else:
-                    print("Session is no longer valid")
-            except Exception as e:
-                print(f"Error testing session: {e}")
-        else:
-            print("Failed to load session")
-            return False
-        
-        # Test 7: Check session age
-        print("\nTest 7: Checking session age...")
-        age = session_manager.get_session_age()
+        # Test 5: Check session age
+        print("\nTest 5: Checking session age...")
+        age = login_manager.get_session_age()
         print(f"Session age: {age} minutes")
+        
+        # Test 6: Test session persistence by creating new manager
+        print("\nTest 6: Testing session persistence...")
+        new_login_manager = LoginManager("betbanks", "data")
+        if new_login_manager.session_exists():
+            new_age = new_login_manager.get_session_age()
+            print(f"Session persists, age: {new_age} minutes")
+        else:
+            print("Session does not persist")
+            return False
         
         print("\nAll tests passed!")
         return True
@@ -85,5 +75,58 @@ def test_session_management():
         print("Fresh login failed!")
         return False
 
+def test_betevo88_session_management():
+    """Test BetEvo88 session management using LoginManager"""
+    print("\n=== Testing BetEvo88 Session Management ===")
+    
+    username = os.getenv("BETEVO88_USER")
+    password = os.getenv("BETEVO88_PASS")
+    
+    if not username or not password:
+        print("BetEvo88 credentials not found!")
+        return False
+    
+    # Create login manager
+    login_manager = LoginManager("betevo88", "data")
+    
+    # Test 1: Check if session exists
+    print("\nTest 1: Checking if session exists...")
+    if login_manager.session_exists():
+        age = login_manager.get_session_age()
+        print(f"Session exists, age: {age} minutes")
+    else:
+        print("No existing session found")
+    
+    # Test 2: Clear any existing session
+    print("\nTest 2: Clearing existing session...")
+    login_manager.clear_session()
+    print("Session cleared")
+    
+    # Test 3: Perform fresh login
+    print("\nTest 3: Performing fresh login...")
+    success = login_manager.test_login(username, password, headless=True)
+    if success:
+        print("Fresh login successful!")
+        
+        # Test 4: Check if session was created
+        print("\nTest 4: Checking if session was created...")
+        if login_manager.session_exists():
+            print("Session created successfully!")
+        else:
+            print("No session was created")
+            return False
+        
+        # Test 5: Check session age
+        print("\nTest 5: Checking session age...")
+        age = login_manager.get_session_age()
+        print(f"Session age: {age} minutes")
+        
+        print("\nBetEvo88 session management tests passed!")
+        return True
+    else:
+        print("Fresh login failed!")
+        return False
+
 if __name__ == "__main__":
-    test_session_management() 
+    test_session_management()
+    test_betevo88_session_management() 

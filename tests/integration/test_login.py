@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """
-Test script to debug BetBanks login process
+Test script to debug BetBanks login process using the new LoginManager
 """
 
-import requests
-from bs4 import BeautifulSoup, Tag
 import os
 from dotenv import load_dotenv
+from utils.login_manager import LoginManager
 
 def test_login():
-    """Test the login process step by step"""
-    print("Testing BetBanks login process...")
+    """Test the login process using LoginManager"""
+    print("Testing BetBanks login process with LoginManager...")
     
     # Load environment variables
     load_dotenv()
@@ -26,92 +25,62 @@ def test_login():
         return False
     
     try:
-        # Create a session for requests
-        session = requests.Session()
+        # Create login manager
+        login_manager = LoginManager("betbanks", "data")
         
-        # Set up headers
-        headers = {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
-            "Referer": "https://www.betbanks.com/",
-            "Origin": "https://www.betbanks.com"
-        }
+        # Test login functionality
+        print("Testing login with LoginManager...")
+        success = login_manager.test_login(username, password, headless=True)
         
-        # Initial GET to get cookies and any required tokens
-        print("Step 1: Accessing betbanks.com...")
-        resp = session.get("https://www.betbanks.com", headers=headers, timeout=10)
-        print(f"Status: {resp.status_code}")
-        print(f"URL: {resp.url}")
-        
-        if not resp.ok:
-            print("Failed to access betbanks.com")
-            return False
-        
-        # Get the login page to extract any hidden fields
-        print("\nStep 2: Accessing login page...")
-        login_url = "https://classic.betbanks.com/login.aspx"
-        login_page_resp = session.get(login_url, headers=headers, timeout=10)
-        print(f"Status: {login_page_resp.status_code}")
-        print(f"URL: {login_page_resp.url}")
-        
-        if not login_page_resp.ok:
-            print("Failed to access login page")
-            return False
-        
-        # Parse the login page to extract hidden fields
-        print("\nStep 3: Parsing login page...")
-        soup = BeautifulSoup(login_page_resp.text, "html.parser")
-        
-        # Look for form elements
-        form = soup.find("form")
-        if form:
-            print(f"Form action: {form.get('action', 'N/A')}")
-            print(f"Form method: {form.get('method', 'N/A')}")
-        
-        # Prepare login payload
-        payload = {
-            "account": username,
-            "password": password,
-            "IdBook": "173,187"
-        }
-        
-        # Look for common ASP.NET hidden fields
-        viewstate = soup.find("input", {"name": "__VIEWSTATE"})
-        eventvalidation = soup.find("input", {"name": "__EVENTVALIDATION"})
-        
-        if isinstance(viewstate, Tag):
-            viewstate_value = viewstate.get("value", "")
-            if viewstate_value:
-                payload["__VIEWSTATE"] = str(viewstate_value)
-                print("Found __VIEWSTATE field")
-        
-        if isinstance(eventvalidation, Tag):
-            eventvalidation_value = eventvalidation.get("value", "")
-            if eventvalidation_value:
-                payload["__EVENTVALIDATION"] = str(eventvalidation_value)
-                print("Found __EVENTVALIDATION field")
-        
-        print(f"Login payload keys: {list(payload.keys())}")
-        
-        # Attempt login
-        print("\nStep 4: Attempting login...")
-        login_resp = session.post(login_url, data=payload, headers=headers, timeout=10, allow_redirects=True)
-        print(f"Status: {login_resp.status_code}")
-        print(f"URL: {login_resp.url}")
-        print(f"Response headers: {dict(login_resp.headers)}")
-        
-        # Check if login was successful
-        if login_resp.ok and "login" not in login_resp.url.lower() and "err=" not in login_resp.url:
+        if success:
             print("Login successful!")
+            
+            # Check if session was created
+            if login_manager.session_exists():
+                age = login_manager.get_session_age()
+                print(f"Session created, age: {age} minutes")
+            else:
+                print("No session was created")
+            
             return True
         else:
             print("Login failed!")
-            print(f"Response content (first 500 chars): {login_resp.text[:500]}...")
             return False
             
     except Exception as e:
         print(f"Error during login: {e}")
         return False
 
+def test_betevo88_login():
+    """Test BetEvo88 login process using LoginManager"""
+    print("\nTesting BetEvo88 login process with LoginManager...")
+    
+    username = os.getenv("BETEVO88_USER")
+    password = os.getenv("BETEVO88_PASS")
+    
+    if not username or not password:
+        print("BetEvo88 credentials not found!")
+        return False
+    
+    try:
+        # Create login manager
+        login_manager = LoginManager("betevo88", "data")
+        
+        # Test login functionality
+        print("Testing BetEvo88 login with LoginManager...")
+        success = login_manager.test_login(username, password, headless=True)
+        
+        if success:
+            print("BetEvo88 login successful!")
+            return True
+        else:
+            print("BetEvo88 login failed!")
+            return False
+            
+    except Exception as e:
+        print(f"Error during BetEvo88 login: {e}")
+        return False
+
 if __name__ == "__main__":
-    test_login() 
+    test_login()
+    test_betevo88_login() 
